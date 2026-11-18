@@ -1837,6 +1837,11 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               historyFwd = [];
             }
 
+            // Entering a different folder resets the search filter
+            if (res.data.current_path !== previousCurrentPath) {
+              const sInp = bodyEl.querySelector(`#search_${fileWinId}`);
+              if (sInp && sInp.value) sInp.value = '';
+            }
             currentPath = res.data.current_path;
             parentPath = res.data.parent_path;
             items = res.data.items || [];
@@ -2117,8 +2122,19 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         });
 
         // Keyboard Navigation inside File Manager
+        // Make the file area focusable so F2 / Delete work after clicking an item
+        vp.setAttribute('tabindex', '-1');
+        vp.style.outline = 'none';
+        bodyEl.addEventListener('mousedown', (e) => {
+          if (e.target.closest('input, textarea, select, button, [contenteditable]')) return;
+          setTimeout(() => vp.focus({ preventScroll: true }), 0);
+        });
         bodyEl.addEventListener('keydown', (e) => {
-          if (e.target.matches('input, textarea')) return;
+          const inField = e.target.matches('input, textarea, select, [contenteditable]');
+          if (inField) {
+            // F2 still renames from the search box; Delete must keep editing text there
+            if (e.key !== 'F2' || e.target.id !== `search_${fileWinId}`) return;
+          }
 
           if (e.key === 'Enter') {
             if (selectedPaths.size === 1) {

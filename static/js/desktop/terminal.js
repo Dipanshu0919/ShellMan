@@ -3,11 +3,14 @@
  */
 
 DesktopAppsController.prototype.launchTerminal = function (params = {}) {
-    if (!params.newWindow && !params.path && !params.cwd) {
+    // An open terminal window of this server gets a new tab instead of another window.
+    // Only an explicit separateWindow (the "Window" button) opens a second window.
+    if (!params.separateWindow) {
       const existing = WindowManager.getWindowByAppId('terminal');
-      if (existing) {
+      if (existing && existing.termServerId === this.serverId && typeof existing.addTerminalTab === 'function') {
         if (existing.isMinimized) WindowManager.restoreWindow(existing.id);
         WindowManager.focusWindow(existing.id);
+        if (params.newWindow || params.path || params.cwd) existing.addTerminalTab({ path: params.path || params.cwd || '' });
         return existing;
       }
     }
@@ -34,9 +37,8 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
           <div class="terminal-toolbar" style="height:36px; background:var(--bg-system); border-bottom:1px solid var(--sm-line-strong); display:flex; align-items:center; justify-content:space-between; padding:0 0.65rem;">
             <div style="display:flex; align-items:center; gap:0.4rem;">
               <span class="status-dot connected" id="dot_${termWinId}"></span>
-              <span style="font-family:var(--font-mono); font-size:0.74rem; color:var(--text-secondary);" id="status_${termWinId}">PTY Active</span>
-              ${initialPath ? `<span style="font-family:var(--font-mono); font-size:0.7rem; color:var(--sm-accent); background:color-mix(in srgb, var(--sm-accent) 12%, transparent); border:1px solid color-mix(in srgb, var(--sm-accent) 20%, transparent); padding:1px 6px; border-radius:3px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(initialPath)}">${escapeHtml(folderName || initialPath)}</span>` : ''}
-              <span style="color:var(--text-muted); font-size:0.7rem; font-family:var(--font-mono); margin-left:0.3rem;" id="dim_${termWinId}">80x24</span>
+              <span style="font-family:var(--font-mono); font-size:0.74rem; color:var(--text-secondary); white-space:nowrap;" id="status_${termWinId}">PTY Active</span>
+              <span style="color:var(--text-muted); font-size:0.7rem; font-family:var(--font-mono); margin-left:0.3rem; white-space:nowrap;" id="dim_${termWinId}">80x24</span>
             </div>
             <div style="display:flex; align-items:center; gap:0.3rem;">
               <div style="display:flex; align-items:center; gap:0.25rem; margin-right:0.2rem;">
@@ -55,9 +57,9 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
                   <option value="60">Disconnect after 1 hour</option>
                 </select>
               </div>
-              <button class="btn btn-ghost btn-sm" id="newWin_${termWinId}" title="Open New Terminal Window">
+              <button class="btn btn-ghost btn-sm" id="newWin_${termWinId}" title="Open a separate terminal window">
                 <svg style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                New
+                Window
               </button>
               <button class="btn btn-ghost btn-sm" id="copy_${termWinId}" title="Copy Terminal Buffer">
                 <svg style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
@@ -73,15 +75,18 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
               </button>
             </div>
           </div>
-          <div id="screen_${termWinId}" style="flex:1; width:100%; height:100%; overflow:hidden; padding:4px; box-sizing:border-box; background:${activeTheme.background};"></div>
+          <div id="tabs_${termWinId}" class="term-tabs" style="display:flex; align-items:stretch; height:30px; background:var(--bg-system); border-bottom:1px solid var(--sm-line-strong); overflow-x:auto; overflow-y:hidden; flex-shrink:0; scrollbar-width:none;"></div>
+          <div id="screens_${termWinId}" style="flex:1; width:100%; min-height:0; position:relative;"></div>
         </div>
       `,
       onInit: (bodyEl, winObj) => {
-        const screenEl = bodyEl.querySelector(`#screen_${termWinId}`);
         const statusEl = bodyEl.querySelector(`#status_${termWinId}`);
         const dotEl = bodyEl.querySelector(`#dot_${termWinId}`);
         const dimEl = bodyEl.querySelector(`#dim_${termWinId}`);
         const themeSelect = bodyEl.querySelector(`#theme_${termWinId}`);
+        const idleSelect = bodyEl.querySelector(`#idle_${termWinId}`);
+        const tabsEl = bodyEl.querySelector(`#tabs_${termWinId}`);
+        const screensEl = bodyEl.querySelector(`#screens_${termWinId}`);
 
         if (themeSelect) {
           themeSelect.addEventListener('change', (e) => {
@@ -89,140 +94,236 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
           });
         }
 
+        winObj.termServerId = this.serverId;
+        const serverId = this.serverId;
         const baseFontPx = parseFloat(localStorage.getItem('shellman_font_size') || '16');
-        const term = new Terminal({
-          cursorBlink: true,
-          cursorStyle: 'bar',
-          fontSize: Math.max(10, Math.round(14 * (baseFontPx / 16))),
-          fontFamily: (window.ShellmanLook ? window.ShellmanLook.monoStack() : 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'),
-          theme: activeTheme,
-          allowProposedApi: true,
-          scrollback: 5000,
-          macOptionIsMeta: true
-        });
-
-        const fitAddon = new FitAddon.FitAddon();
-        term.loadAddon(fitAddon);
-        term._fitAddon = fitAddon;
         window._shellmanTerminals = window._shellmanTerminals || new Set();
-        window._shellmanTerminals.add(term);
-        if (window.WebLinksAddon) term.loadAddon(new WebLinksAddon.WebLinksAddon());
 
-        term.open(screenEl);
+        const sessions = [];
+        let active = null;
+        let counter = 0;
 
-        let socket = null;
-        let pingTimer = null, idleTimer = null, idleMin = 0;
-        const idleSelect = bodyEl.querySelector(`#idle_${termWinId}`);
-
-        // Opt-in idle disconnect. Default is "Never": the session stays open until you close it.
-        const armIdle = () => {
-          clearTimeout(idleTimer); idleTimer = null;
-          if (!idleMin || !socket || socket.readyState !== WebSocket.OPEN) return;
-          idleTimer = setTimeout(() => {
-            if (!socket || socket.readyState !== WebSocket.OPEN) return;
-            term.write(`\r\n[Disconnected: idle for ${idleMin} min. Press Reconnect to continue.]\r\n`);
-            try { socket.close(); } catch (_) {}
-            statusEl.textContent = 'Idle disconnect';
-          }, idleMin * 60 * 1000);
+        // Shows the state of the active tab in the toolbar.
+        const paintToolbar = () => {
+          if (!active) return;
+          dotEl.className = 'status-dot ' + active.dotClass;
+          statusEl.textContent = active.statusText;
+          if (dimEl) dimEl.textContent = `${active.term.cols}x${active.term.rows}`;
+          if (idleSelect) idleSelect.value = String(active.idleMin);
         };
-        if (idleSelect) idleSelect.onchange = () => { idleMin = parseInt(idleSelect.value, 10) || 0; armIdle(); };
 
-        const connectWS = () => {
-          dotEl.className = 'status-dot';
-          statusEl.textContent = 'Connecting...';
-          const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          let url = `${protocol}//${window.location.host}/ws/terminal/${this.serverId}?cols=${term.cols || 80}&rows=${term.rows || 24}`;
-          if (initialPath) {
-            url += `&cwd=${encodeURIComponent(initialPath)}&path=${encodeURIComponent(initialPath)}`;
-          }
+        const fitActive = () => {
+          if (!active) return;
+          try { active.fit.fit(); active.sendResize(); } catch (_) {}
+        };
 
-          socket = new WebSocket(url);
-          const mySock = socket;
+        const activate = (sess) => {
+          if (!sess) return;
+          active = sess;
+          sessions.forEach(x => {
+            const on = x === sess;
+            x.screenEl.style.display = on ? 'block' : 'none';
+            x.tabEl.style.background = on ? 'var(--bg-surface-elevated, rgba(255,255,255,0.06))' : 'transparent';
+            x.tabEl.style.color = on ? 'var(--text-primary)' : 'var(--text-muted)';
+            x.tabEl.style.borderBottomColor = on ? 'var(--sm-accent)' : 'transparent';
+          });
+          paintToolbar();
+          setTimeout(() => { fitActive(); try { sess.term.focus(); } catch (_) {} }, 30);
+          try { sess.tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
+        };
 
-          socket.onopen = () => {
-            dotEl.className = 'status-dot connected';
-            statusEl.textContent = 'PTY Active';
-            sendResize();
-            term.focus();
-            // Keep-alive so proxies / NAT (nginx, Cloudflare, mobile networks) do not drop a quiet socket.
-            clearInterval(pingTimer);
-            pingTimer = setInterval(() => {
-              if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ping' }));
-            }, 25000);
-            armIdle();
+        const closeSession = (sess) => {
+          const i = sessions.indexOf(sess);
+          if (i < 0) return;
+          sess.destroy();
+          sessions.splice(i, 1);
+          sess.tabEl.remove();
+          sess.screenEl.remove();
+          if (sessions.length === 0) { WindowManager.closeWindow(winObj.id); return; }
+          if (active === sess) activate(sessions[Math.min(i, sessions.length - 1)]);
+        };
+
+        const createSession = (opts = {}) => {
+          const path = opts.path || '';
+          const folder = path ? (path.split('/').filter(Boolean).pop() || path) : '';
+          const sess = {
+            id: ++counter, path, idleMin: 0, dotClass: 'connected', statusText: 'PTY Active',
+            socket: null, pingTimer: null, idleTimer: null
+          };
+          sess.title = folder || `Terminal ${sess.id}`;
+
+          const theme = SHELLMAN_TERMINAL_THEMES[localStorage.getItem('shellman_terminal_theme') || 'shellman'] || SHELLMAN_TERMINAL_THEMES.shellman;
+
+          // screen
+          sess.screenEl = document.createElement('div');
+          sess.screenEl.style.cssText = `position:absolute; inset:0; overflow:hidden; padding:4px; box-sizing:border-box; display:none;`;
+          screensEl.appendChild(sess.screenEl);
+
+          // tab
+          sess.tabEl = document.createElement('div');
+          sess.tabEl.style.cssText = 'display:flex; align-items:center; gap:0.4rem; padding:0 0.55rem 0 0.7rem; min-width:96px; max-width:200px; cursor:pointer; font-family:var(--font-mono); font-size:0.72rem; border-right:1px solid var(--sm-line-strong); border-bottom:2px solid transparent; white-space:nowrap; flex-shrink:0; user-select:none;';
+          sess.tabEl.title = path || sess.title;
+          sess.tabEl.innerHTML = '<span class="status-dot connected" style="flex-shrink:0;"></span><span class="tt" style="flex:1; overflow:hidden; text-overflow:ellipsis;"></span><span class="tx" title="Close tab" style="opacity:0.6; font-size:0.9rem; line-height:1; padding:0 2px; border-radius:3px;">&times;</span>';
+          sess.tabEl.querySelector('.tt').textContent = sess.title;
+          const tabDot = sess.tabEl.querySelector('.status-dot');
+          const tx = sess.tabEl.querySelector('.tx');
+          tx.onmouseenter = () => { tx.style.opacity = '1'; };
+          tx.onmouseleave = () => { tx.style.opacity = '0.6'; };
+          tx.onclick = (e) => { e.stopPropagation(); closeSession(sess); };
+          sess.tabEl.onclick = () => activate(sess);
+          sess.tabEl.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeSession(sess); } };
+          tabsEl.insertBefore(sess.tabEl, plusBtn);
+
+          const setStatus = (text, dot) => {
+            sess.statusText = text;
+            sess.dotClass = dot;
+            tabDot.className = 'status-dot ' + dot;
+            if (active === sess) paintToolbar();
           };
 
-          socket.onmessage = (evt) => {
-            try {
-              const msg = JSON.parse(evt.data);
-              if (msg.type === 'data') term.write(msg.data);
-              else if (msg.type === 'closed') {
-                term.write(msg.data || '\r\n[Session Disconnected]\r\n');
-                dotEl.className = 'status-dot disconnected';
-                statusEl.textContent = 'Closed';
-              }
-            } catch (_) {
-              term.write(evt.data);
+          // terminal
+          const term = new Terminal({
+            cursorBlink: true,
+            cursorStyle: 'bar',
+            fontSize: Math.max(10, Math.round(14 * (baseFontPx / 16))),
+            fontFamily: (window.ShellmanLook ? window.ShellmanLook.monoStack() : 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'),
+            theme,
+            allowProposedApi: true,
+            scrollback: 5000,
+            macOptionIsMeta: true
+          });
+          sess.term = term;
+          const fit = new FitAddon.FitAddon();
+          sess.fit = fit;
+          term.loadAddon(fit);
+          term._fitAddon = fit;
+          window._shellmanTerminals.add(term);
+          if (window.WebLinksAddon) term.loadAddon(new WebLinksAddon.WebLinksAddon());
+          sess.screenEl.style.display = 'block';   // xterm needs a visible box to measure
+          term.open(sess.screenEl);
+          if (active !== sess) sess.screenEl.style.display = 'none';
+
+          const armIdle = () => {
+            clearTimeout(sess.idleTimer); sess.idleTimer = null;
+            if (!sess.idleMin || !sess.socket || sess.socket.readyState !== WebSocket.OPEN) return;
+            sess.idleTimer = setTimeout(() => {
+              if (!sess.socket || sess.socket.readyState !== WebSocket.OPEN) return;
+              term.write(`\r\n[Disconnected: idle for ${sess.idleMin} min. Press Reconnect to continue.]\r\n`);
+              try { sess.socket.close(); } catch (_) {}
+              setStatus('Idle disconnect', 'disconnected');
+            }, sess.idleMin * 60 * 1000);
+          };
+          sess.armIdle = armIdle;
+
+          sess.sendResize = () => {
+            if (active === sess && dimEl) dimEl.textContent = `${term.cols}x${term.rows}`;
+            if (sess.socket && sess.socket.readyState === WebSocket.OPEN) {
+              sess.socket.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
             }
           };
 
-          socket.onclose = () => {
-            if (mySock !== socket) return;   // stale socket from a Reconnect
-            clearInterval(pingTimer); clearTimeout(idleTimer);
-            dotEl.className = 'status-dot disconnected';
-            if (statusEl.textContent !== 'Idle disconnect') statusEl.textContent = 'Disconnected';
-          };
-          socket.onerror = () => {
-            dotEl.className = 'status-dot disconnected';
-            statusEl.textContent = 'Error';
-          };
-        };
+          sess.connect = () => {
+            setStatus('Connecting...', '');
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            let url = `${protocol}//${window.location.host}/ws/terminal/${serverId}?cols=${term.cols || 80}&rows=${term.rows || 24}`;
+            if (path) url += `&cwd=${encodeURIComponent(path)}&path=${encodeURIComponent(path)}`;
+            const sock = new WebSocket(url);
+            sess.socket = sock;
 
-        const sendResize = () => {
-          if (!term) return;
-          const cols = term.cols;
-          const rows = term.rows;
-          if (dimEl) dimEl.textContent = `${cols}x${rows}`;
-          if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: 'resize', cols, rows }));
-          }
-        };
-
-        // Keyboard handler: traps Ctrl+C, Ctrl+V, Ctrl+S, Ctrl+D, Ctrl+Z, Ctrl+K
-        term.attachCustomKeyEventHandler((e) => {
-          if (e.ctrlKey && e.key.toLowerCase() === 'c' && term.hasSelection()) return true;
-          if ((e.ctrlKey && e.key.toLowerCase() === 'v') || (e.shiftKey && e.key === 'Insert')) return true;
-          if (e.ctrlKey && !e.altKey) {
-            const key = e.key.toLowerCase();
-            if (['s', 'w', 'o', 'f', 'p', 'd', 'j', 'k', 'r', 'n', 't', 'g', 'h'].includes(key)) {
-              if (e.type === 'keydown') {
-                e.preventDefault();
-                e.stopPropagation();
-                const code = key.charCodeAt(0) - 96;
-                armIdle();
-                if (socket && socket.readyState === WebSocket.OPEN) {
-                  socket.send(JSON.stringify({ type: 'input', data: String.fromCharCode(code) }));
+            sock.onopen = () => {
+              setStatus('PTY Active', 'connected');
+              sess.sendResize();
+              if (active === sess) term.focus();
+              // Keep-alive so proxies / NAT (nginx, Cloudflare, mobile networks) do not drop a quiet socket.
+              clearInterval(sess.pingTimer);
+              sess.pingTimer = setInterval(() => {
+                if (sess.socket && sess.socket.readyState === WebSocket.OPEN) sess.socket.send(JSON.stringify({ type: 'ping' }));
+              }, 25000);
+              armIdle();
+            };
+            sock.onmessage = (evt) => {
+              try {
+                const msg = JSON.parse(evt.data);
+                if (msg.type === 'data') term.write(msg.data);
+                else if (msg.type === 'closed') {
+                  term.write(msg.data || '\r\n[Session Disconnected]\r\n');
+                  setStatus('Closed', 'disconnected');
                 }
+              } catch (_) {
+                term.write(evt.data);
               }
-              return false;
+            };
+            sock.onclose = () => {
+              if (sock !== sess.socket) return;   // stale socket from a Reconnect
+              clearInterval(sess.pingTimer); clearTimeout(sess.idleTimer);
+              if (sess.statusText !== 'Idle disconnect' && sess.statusText !== 'Closed') setStatus('Disconnected', 'disconnected');
+            };
+            sock.onerror = () => setStatus('Error', 'disconnected');
+          };
+
+          // Keyboard handler: traps Ctrl+C, Ctrl+V, Ctrl+S, Ctrl+D, Ctrl+Z, Ctrl+K
+          term.attachCustomKeyEventHandler((e) => {
+            if (e.ctrlKey && e.key.toLowerCase() === 'c' && term.hasSelection()) return true;
+            if ((e.ctrlKey && e.key.toLowerCase() === 'v') || (e.shiftKey && e.key === 'Insert')) return true;
+            if (e.ctrlKey && !e.altKey) {
+              const key = e.key.toLowerCase();
+              if (['s', 'w', 'o', 'f', 'p', 'd', 'j', 'k', 'r', 'n', 't', 'g', 'h'].includes(key)) {
+                if (e.type === 'keydown') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const code = key.charCodeAt(0) - 96;
+                  armIdle();
+                  if (sess.socket && sess.socket.readyState === WebSocket.OPEN) {
+                    sess.socket.send(JSON.stringify({ type: 'input', data: String.fromCharCode(code) }));
+                  }
+                }
+                return false;
+              }
             }
-          }
-          return true;
-        });
+            return true;
+          });
+          term.onData((data) => {
+            armIdle();
+            if (sess.socket && sess.socket.readyState === WebSocket.OPEN) {
+              sess.socket.send(JSON.stringify({ type: 'input', data }));
+            }
+          });
 
-        term.onData((data) => {
-          armIdle();
-          if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: 'input', data: data }));
-          }
-        });
+          sess.destroy = () => {
+            window._shellmanTerminals.delete(term);
+            clearInterval(sess.pingTimer); clearTimeout(sess.idleTimer);
+            if (sess.socket) { try { sess.socket.close(); } catch (_) {} }
+            try { term.dispose(); } catch (_) {}
+          };
 
-        // Controls
+          sessions.push(sess);
+          activate(sess);
+          sess.connect();
+          return sess;
+        };
+
+        // "+" button at the end of the tab bar
+        const plusBtn = document.createElement('div');
+        plusBtn.title = 'New terminal tab';
+        plusBtn.style.cssText = 'display:flex; align-items:center; justify-content:center; width:32px; cursor:pointer; color:var(--text-muted); font-size:1.05rem; flex-shrink:0; user-select:none;';
+        plusBtn.textContent = '+';
+        plusBtn.onmouseenter = () => { plusBtn.style.color = 'var(--text-primary)'; };
+        plusBtn.onmouseleave = () => { plusBtn.style.color = 'var(--text-muted)'; };
+        plusBtn.onclick = () => createSession({});
+        tabsEl.appendChild(plusBtn);
+
+        // Toolbar controls act on the active tab
+        if (idleSelect) idleSelect.onchange = () => {
+          if (!active) return;
+          active.idleMin = parseInt(idleSelect.value, 10) || 0;
+          active.armIdle();
+        };
         const newWinBtn = bodyEl.querySelector(`#newWin_${termWinId}`);
-        if (newWinBtn) newWinBtn.onclick = () => DesktopApps.launch('terminal', { newWindow: true });
-        bodyEl.querySelector(`#clear_${termWinId}`).onclick = () => term.clear();
+        if (newWinBtn) newWinBtn.onclick = () => DesktopApps.launch('terminal', { separateWindow: true });
+        bodyEl.querySelector(`#clear_${termWinId}`).onclick = () => { if (active) active.term.clear(); };
         bodyEl.querySelector(`#copy_${termWinId}`).onclick = () => {
-          const buffer = term.buffer.active;
+          if (!active) return;
+          const buffer = active.term.buffer.active;
           const lines = [];
           for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i).translateToString(true));
           navigator.clipboard.writeText(lines.join('\n')).then(() => {
@@ -230,26 +331,20 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
           });
         };
         bodyEl.querySelector(`#reconnect_${termWinId}`).onclick = () => {
-          if (socket) socket.close();
-          term.reset();
-          connectWS();
+          if (!active) return;
+          if (active.socket) { try { active.socket.close(); } catch (_) {} }
+          active.term.reset();
+          active.connect();
         };
 
-        connectWS();
+        winObj.addTerminalTab = (o) => createSession(o || {});
+        createSession({ path: initialPath });
 
-        setTimeout(() => {
-          try { fitAddon.fit(); sendResize(); } catch (_) {}
-        }, 120);
-
-        winObj.onResize = () => {
-          try { fitAddon.fit(); sendResize(); } catch (_) {}
-        };
-
+        setTimeout(fitActive, 120);
+        winObj.onResize = fitActive;
         winObj.onClose = () => {
-          if (window._shellmanTerminals) window._shellmanTerminals.delete(term);
-          clearInterval(pingTimer); clearTimeout(idleTimer);
-          if (socket) socket.close();
-          term.dispose();
+          sessions.slice().forEach(x => x.destroy());
+          sessions.length = 0;
         };
       }
     });
