@@ -6,6 +6,7 @@ from models.server import Server
 from routes.auth_helpers import login_required
 from services.audit import audit
 from services.ssh_manager import ssh_manager
+from services import ssh_keys
 
 servers_bp = Blueprint('servers', __name__)
 
@@ -152,6 +153,32 @@ def test_temp_config():
 
     ok, msg = ssh_manager.test_connection(temp_server)
     return jsonify({'success': ok, 'message': msg})
+
+@servers_bp.route('/api/ssh-keys/generate', methods=['POST'])
+@login_required
+def api_ssh_key_generate():
+    """Make a new key pair. The browser puts the private half in the form; the public half goes to the host's panel."""
+    kind = 'rsa' if (request.json or {}).get('type') == 'rsa' else 'ed25519'
+    priv, pub = ssh_keys.generate(kind)
+    return jsonify({'success': True, 'private_key': priv, 'public_key': pub, 'type': kind})
+
+
+@servers_bp.route('/api/ssh-keys/public', methods=['POST'])
+@login_required
+def api_ssh_key_public():
+    """Public key for a pasted private key, or for the key already saved on a server (server_id)."""
+    data = request.json or {}
+    priv, phrase = data.get('private_key') or '', data.get('passphrase') or ''
+    if not priv.strip() and data.get('server_id'):
+        srv = Server.query.get_or_404(int(data['server_id']))
+        priv, phrase = srv.private_key or '', srv.passphrase or ''
+    if not priv.strip():
+        return jsonify({'success': False, 'message': 'No private key to read.'}), 400
+    try:
+        return jsonify({'success': True, 'public_key': ssh_keys.public_from_private(priv, phrase)})
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+
 
 @servers_bp.route('/api/servers/list', methods=['GET'])
 @login_required

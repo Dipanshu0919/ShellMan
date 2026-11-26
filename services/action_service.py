@@ -22,7 +22,8 @@ class ActionExecutionService:
         server,
         selected_path: str = "",
         selected_paths: Optional[List[str]] = None,
-        current_dir: str = "/"
+        current_dir: str = "/",
+        dest: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Parses template variables and safely quotes each value.
@@ -51,6 +52,21 @@ class ActionExecutionService:
             r'\{\{\s*server_name\s*\}\}': q_server_name,
             r'\{\{\s*server_host\s*\}\}': q_server_host,
         }
+
+        # Destination server placeholders: {{dest_host}} {{dest_port}} {{dest_user}} {{dest_key}} {{dest_dir}} {{dest_name}}
+        uses_dest = re.search(r'\{\{\s*dest_', template) is not None
+        if uses_dest:
+            if not dest:
+                raise ValueError('This action needs a destination server. Pick one when you run it.')
+            replacements.update({
+                r'\{\{\s*dest_host\s*\}\}': shlex.quote(str(dest['host'])),
+                r'\{\{\s*dest_port\s*\}\}': shlex.quote(str(dest['port'])),
+                r'\{\{\s*dest_user\s*\}\}': shlex.quote(str(dest['user'])),
+                r'\{\{\s*dest_dir\s*\}\}': shlex.quote(str(dest['dir'])),
+                r'\{\{\s*dest_name\s*\}\}': shlex.quote(str(dest['name'])),
+                # key lives on the source server; $HOME is expanded there, so it is not quoted away
+                r'\{\{\s*dest_key\s*\}\}': '"$HOME/.ssh/shellman_xfer"',
+            })
 
         resolved_cmd = template
         for pattern, safe_val in replacements.items():
@@ -84,7 +100,8 @@ class ActionExecutionService:
         action,
         selected_path: str = "",
         selected_paths: Optional[List[str]] = None,
-        current_dir: str = "/"
+        current_dir: str = "/",
+        dest: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Executes the custom action on the target remote host via SSH.
@@ -95,7 +112,8 @@ class ActionExecutionService:
             server=server,
             selected_path=selected_path,
             selected_paths=selected_paths,
-            current_dir=current_dir
+            current_dir=current_dir,
+            dest=dest
         )
 
         timeout = max(5, min(int(action.timeout or 30), 180))

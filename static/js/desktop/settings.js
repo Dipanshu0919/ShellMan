@@ -329,6 +329,24 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
                     Key Passphrase (optional)
                   </label>
                   <input type="password" class="form-control" id="mSrvPassphrase_${setWinId}" placeholder="Enter passphrase if key is encrypted" style="width:100%; font-size:0.8rem; padding:0.4rem 0.6rem;" autocomplete="current-password">
+
+                  <div style="margin-top:0.6rem; padding:0.55rem 0.6rem; border:1px solid var(--border-color); border-radius:6px;">
+                    <div style="font-weight:600; color:var(--text-secondary); margin-bottom:0.3rem;">Host only accepts a public key? (e.g. cPanel/StackCP "SSH Access")</div>
+                    <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+                      <select class="form-control" id="mKeyType_${setWinId}" style="width:auto; font-size:0.76rem; padding:0.25rem 0.4rem;">
+                        <option value="ed25519">Ed25519</option><option value="rsa">RSA 4096</option>
+                      </select>
+                      <button type="button" class="btn btn-ghost btn-xs" id="mKeyGen_${setWinId}">Generate key pair</button>
+                      <button type="button" class="btn btn-ghost btn-xs" id="mKeyShow_${setWinId}">Show public key</button>
+                    </div>
+                    <div id="mPubBox_${setWinId}" style="display:none; margin-top:0.45rem;">
+                      <textarea class="form-control" id="mPubKey_${setWinId}" rows="3" readonly style="width:100%; font-family:var(--font-mono); font-size:0.7rem; padding:0.35rem 0.5rem;"></textarea>
+                      <div style="display:flex; gap:0.5rem; align-items:center; margin-top:0.3rem;">
+                        <button type="button" class="btn btn-ghost btn-xs" id="mPubCopy_${setWinId}">Copy public key</button>
+                        <span style="font-size:0.72rem; color:var(--text-muted);">Paste it in the host panel under SSH Access &gt; Public Key, add it, then Save here and Test.</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div id="mCsBox_${setWinId}" style="display:${(isEdit && serverToEdit.kind === 'codespace') ? 'block' : 'none'};">
@@ -571,6 +589,38 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
               q('mCsName').value = res.codespace.name;
               const nm = q('mSrvName'); if (!nm.value.trim()) nm.value = 'Codespace ' + res.codespace.display_name;
               say(`Created ${res.codespace.name} (${res.codespace.state}). It may take a few minutes to start; press Create Server to save it.`, '#34d399');
+            };
+          }
+
+          // SSH key pair helpers (hosts that only accept a public key)
+          {
+            const q = id => modalBackdrop.querySelector(`#${id}_${setWinId}`);
+            const toast = (m, t) => { if (window.showToast) window.showToast(m, t || 'info'); };
+            const pubBox = q('mPubBox'), pubTa = q('mPubKey');
+            const post = async (url, body) => {
+              const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+              return r.json().catch(() => ({ success: false, message: 'Request failed' }));
+            };
+            const showPub = pub => { pubTa.value = pub; pubBox.style.display = 'block'; };
+            q('mKeyGen').onclick = async () => {
+              const cur = q('mSrvKey').value.trim() || (isEdit && serverToEdit.has_key);
+              if (cur && !confirm('This replaces the private key for this server. Generate a new one?')) return;
+              const res = await post('/api/ssh-keys/generate', { type: q('mKeyType').value });
+              if (!res.success) return toast(res.message || 'Could not generate key', 'danger');
+              q('mSrvKey').value = res.private_key;
+              q('mSrvPassphrase').value = '';
+              showPub(res.public_key);
+              toast('Key pair made. Copy the public key to the host panel.', 'success');
+            };
+            q('mKeyShow').onclick = async () => {
+              const res = await post('/api/ssh-keys/public', { private_key: q('mSrvKey').value, passphrase: q('mSrvPassphrase').value, server_id: isEdit ? serverToEdit.id : null });
+              if (!res.success) return toast(res.message || 'Could not read key', 'danger');
+              showPub(res.public_key);
+            };
+            q('mPubCopy').onclick = async () => {
+              try { await navigator.clipboard.writeText(pubTa.value); }
+              catch (e) { pubTa.select(); document.execCommand('copy'); }
+              toast('Public key copied', 'success');
             };
           }
 

@@ -31,18 +31,69 @@ class SFTPService:
     Paramiko SFTP operations wrapper with real byte-counting progress tracking.
     """
 
+    _HOME_CACHE: Dict[Any, Tuple[float, str]] = {}
+
+    @staticmethod
+    def _home_of(server) -> str:
+        """Real home directory of the SSH user (shared hosts use paths like /home/sites/30a/5/abc,
+        not /home/<user>). Looked up once per server and cached."""
+        if not server:
+            return '/'
+        guess = '/root' if server.username == 'root' else f'/home/{server.username}'
+        key = (getattr(server, 'id', None), getattr(server, 'host', None), getattr(server, 'port', None), server.username)
+        hit = SFTPService._HOME_CACHE.get(key)
+        if hit and time.time() < hit[0]:
+            return hit[1]
+        home, ttl = guess, 60
+        try:
+            code, out, _ = ssh_manager.execute(server, 'cd ~ 2>/dev/null && pwd', timeout=10)
+            line = (out or '').strip().splitlines()[-1].strip() if (out or '').strip() else ''
+            if code == 0 and line.startswith('/') and '\x00' not in line:
+                home, ttl = os.path.normpath(line), 3600
+        except Exception:
+            pass
+        SFTPService._HOME_CACHE[key] = (time.time() + ttl, home)
+        return home
+
+    @staticmethod
+    def _passthrough_listing(server, path: str):
+        """Shared hosts often let you walk through a parent folder (execute only) but not list it.
+        When the folder leads to the user's home, show just the next folder on the way."""
+        try:
+            home = SFTPService._home_of(server)
+            base = path.rstrip('/')
+            if not home.startswith(base + '/'):
+                return None
+            nxt = home[len(base) + 1:].split('/')[0]
+            if not nxt:
+                return None
+            item_path = (base + '/' + nxt) if base else '/' + nxt
+            who = getattr(server, 'username', 'user')
+            return True, {
+                'current_path': path,
+                'parent_path': os.path.dirname(path) if path != '/' else None,
+                'items': [{
+                    'name': nxt, 'path': item_path, 'is_dir': True, 'is_link': False,
+                    'size': None, 'size_formatted': '-', 'permissions': 'd--x--x--x',
+                    'mtime': '', 'owner': who, 'group': who,
+                }],
+                'note': 'This folder cannot be listed. Only the folder on the way to your home is shown.',
+            }
+        except Exception:
+            return None
+
     @staticmethod
     def _normalize_path(path: str, server=None) -> str:
         if not path or not path.strip() or path in ('~', '~/'):
             if server:
-                return '/root' if server.username == 'root' else f'/home/{server.username}'
+                return SFTPService._home_of(server)
             return '/'
         path = path.strip()
         if path.startswith('~/'):
-            home = '/root' if (server and server.username == 'root') else f'/home/{server.username if server else "user"}'
-            path = home + path[1:]
+            home = SFTPService._home_of(server) if server else '/home/user'
+            path = home.rstrip('/') + path[1:]
         elif path == '~':
-            return '/root' if (server and server.username == 'root') else f'/home/{server.username if server else "user"}'
+            return SFTPService._home_of(server) if server else '/home/user'
 
         # Eliminate consecutive slashes (e.g. //home -> /home) which POSIX normpath preserves
         import re
@@ -160,6 +211,9 @@ class SFTPService:
                 'items': items
             }
 
+        walk = cls._passthrough_listing(server, path)
+        if walk:
+            return walk
         return False, f"Cannot open directory {path}: Permission denied or directory not found"
 
     @classmethod

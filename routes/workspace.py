@@ -38,7 +38,7 @@ def tree(server_id):
     server = Server.query.get_or_404(server_id)
     path = request.args.get('path')
     if not path:
-        path = server.last_workspace or ('/root' if server.username == 'root' else f'/home/{server.username}')
+        path = server.last_workspace or SFTPService._home_of(server)
 
     norm_path = SFTPService._normalize_path(path, server)
     ok, res = SFTPService.list_dir(server, norm_path)

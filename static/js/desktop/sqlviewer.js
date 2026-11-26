@@ -34,6 +34,7 @@
     const serverId = opts.serverId;
     const doFetch = opts.fetch || window.fetch.bind(window);
     const uid = 'sq' + kind + Date.now();
+    const rememberedHost = (() => { try { return localStorage.getItem('shellman_sql_host_' + kind) || ''; } catch (_) { return ''; } })();
     const remembered = (() => { try { return localStorage.getItem('shellman_sql_user_' + kind); } catch (_) { return null; } })();
 
     let db = '';
@@ -44,6 +45,7 @@
     container.innerHTML = `
       <div style="display:flex; flex-direction:column; height:100%; min-height:0;">
         <div style="padding:.55rem 1rem; border-bottom:1px solid var(--border-subtle); background:rgba(var(--shade),.15); display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; flex-shrink:0;">
+          <input type="text" data-host class="form-control" placeholder="Host (blank = this server)" value="${esc(rememberedHost)}" autocomplete="off" spellcheck="false" style="font-size:.78rem; width:200px; padding:.3rem .55rem;" title="Remote database host, for example sdb-55.hosting.stackcp.net or host:3306. Leave blank to connect from the server through its local socket.">
           <input type="text" data-user class="form-control" placeholder="${cfg.userHint}" value="${esc(remembered || cfg.defaultUser)}" autocomplete="username" style="font-size:.78rem; width:150px; padding:.3rem .55rem;">
           <input type="password" data-pass class="form-control" placeholder="${cfg.passHint}" autocomplete="current-password" style="font-size:.78rem; width:220px; padding:.3rem .55rem;">
           <button class="btn btn-primary btn-xs" data-connect>Connect &amp; list databases</button>
@@ -55,6 +57,7 @@
           <div style="width:240px; border-right:1px solid var(--border-subtle); background:rgba(var(--shade),.1); display:flex; flex-direction:column; flex-shrink:0;">
             <div style="padding:.5rem .7rem; border-bottom:1px solid var(--border-subtle);">
               <div style="font-size:.68rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-bottom:.25rem;">Database</div>
+              <input type="text" data-dbsearch class="form-control" placeholder="Search databases…" style="width:100%; margin-bottom:.4rem; font-size:.74rem; padding:.25rem .5rem;" disabled>
               <select data-db class="form-control" style="width:100%; font-size:.76rem; padding:.3rem .45rem;" disabled><option>Connect first</option></select>
               <input type="text" data-filter class="form-control" placeholder="Filter tables…" style="width:100%; margin-top:.4rem; font-size:.74rem; padding:.25rem .5rem;" disabled>
             </div>
@@ -88,8 +91,8 @@
       </div>`;
 
     const q = (s) => container.querySelector(s);
-    const userEl = q('[data-user]'), passEl = q('[data-pass]'), statusEl = q('[data-status]'), dbEl = q('[data-db]');
-    const filterEl = q('[data-filter]'), tablesEl = q('[data-tables]'), countEl = q('[data-count]');
+    const hostEl = q('[data-host]'), userEl = q('[data-user]'), passEl = q('[data-pass]'), statusEl = q('[data-status]'), dbEl = q('[data-db]');
+    const dbSearchEl = q('[data-dbsearch]'), filterEl = q('[data-filter]'), tablesEl = q('[data-tables]'), countEl = q('[data-count]');
     const sqlEl = q('[data-sql]'), runBtn = q('[data-run]'), theadEl = q('[data-thead]'), tbodyEl = q('[data-tbody]');
     const headingEl = q('[data-heading]'), rowsEl = q('[data-rows]'), csvBtn = q('[data-csv]'), connectBtn = q('[data-connect]');
 
@@ -105,7 +108,7 @@
         return j;
       } catch (e) { return { success: false, error: String(e.message || e) }; }
     };
-    const login = () => ({ user: userEl.value.trim() || cfg.defaultUser, password: passEl.value });
+    const login = () => ({ user: userEl.value.trim() || cfg.defaultUser, password: passEl.value, host: hostEl.value.trim() });
 
     const showError = (msg) => {
       theadEl.innerHTML = '<tr><th>Error</th></tr>';
@@ -183,11 +186,25 @@
       if (first) first.click();
     };
 
+    let allDbs = [];
+    const paintDbs = () => {
+      const f = dbSearchEl.value.trim().toLowerCase();
+      const list = allDbs.filter(d => !f || d.toLowerCase().includes(f) || d === db);
+      dbEl.innerHTML = list.length ? list.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('') : '<option value="">No databases</option>';
+      if (db) dbEl.value = db;
+    };
+    dbSearchEl.oninput = () => {
+      paintDbs();
+      const f = dbSearchEl.value.trim().toLowerCase();
+      // jump to the first match so Enter / click is not needed
+      const first = f && allDbs.find(d => d.toLowerCase().includes(f));
+      if (first && !db.toLowerCase().includes(f)) { db = first; paintDbs(); filterEl.value = ''; loadTables(); }
+    };
     const connect = async () => {
       connectBtn.disabled = true;
       statusEl.style.color = 'var(--text-muted)';
       statusEl.textContent = 'Connecting…';
-      try { localStorage.setItem('shellman_sql_user_' + kind, userEl.value.trim()); } catch (_) {}
+      try { localStorage.setItem('shellman_sql_user_' + kind, userEl.value.trim()); localStorage.setItem('shellman_sql_host_' + kind, hostEl.value.trim()); } catch (_) {}
       const [st, res] = await Promise.all([api('status', 'GET'), api('databases', 'POST', login())]);
       connectBtn.disabled = false;
       const s = st && st.status;
@@ -195,7 +212,7 @@
         connected = false;
         statusEl.style.color = 'var(--c-bad)';
         statusEl.textContent = s && !s.installed ? `No ${cfg.title} client found on this server` : 'Could not connect';
-        dbEl.innerHTML = '<option>Connect first</option>'; dbEl.disabled = true; filterEl.disabled = true; runBtn.disabled = true;
+        dbEl.innerHTML = '<option>Connect first</option>'; dbEl.disabled = true; filterEl.disabled = true; dbSearchEl.disabled = true; runBtn.disabled = true;
         tablesEl.innerHTML = `<div style="padding:1rem .5rem; color:var(--c-bad); font-size:.75rem; line-height:1.5; white-space:pre-wrap;">${esc(res.error || 'Could not connect.')}</div>`;
         return;
       }
@@ -203,10 +220,11 @@
       statusEl.style.color = 'var(--c-ok)';
       statusEl.textContent = (s && s.version ? s.version.replace(/^.*?Ver\s/, 'Ver ').slice(0, 70) : cfg.title) + (s && !s.active ? ' (service not reported active)' : '');
       const dbs = res.databases || [];
-      dbEl.innerHTML = dbs.length ? dbs.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('') : '<option value="">No databases</option>';
-      dbEl.disabled = !dbs.length; filterEl.disabled = !dbs.length; runBtn.disabled = !dbs.length;
+      allDbs = dbs;
+      dbSearchEl.value = '';
       db = dbs.length ? (dbs.find(d => !['mysql', 'postgres'].includes(d)) || dbs[0]) : '';
-      dbEl.value = db;
+      paintDbs();
+      dbEl.disabled = !dbs.length; filterEl.disabled = !dbs.length; dbSearchEl.disabled = !dbs.length; runBtn.disabled = !dbs.length;
       loadTables();
     };
 

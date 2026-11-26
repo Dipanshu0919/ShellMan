@@ -171,7 +171,7 @@
   // ── "Running" panel: anything slower than 2s gets a cancel button ────────
   let panel = null, timer = null;
   const css = `
-    #smBusy{position:fixed;right:16px;bottom:calc(var(--sm-dock-h,88px) + 16px);z-index:99990;display:none;flex-direction:column;gap:6px;max-width:min(360px,calc(100vw - 32px));font-family:var(--font-sans,system-ui)}
+    #smBusy{position:fixed;left:16px;bottom:calc(var(--sm-dock-h,88px) + 16px);z-index:99990;display:none;flex-direction:column;gap:6px;max-width:min(360px,calc(100vw - 32px));font-family:var(--font-sans,system-ui)}
     #smBusy .sm-busy-row{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 12px;background:rgba(var(--panel-rgb),.94);border:1px solid rgba(var(--wash),.12);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.55);backdrop-filter:blur(10px);color:var(--text-secondary);font-size:.74rem}
     #smBusy .sm-busy-dollar{font:700 .9rem/1 var(--font-mono,ui-monospace,monospace);color:var(--sm-accent,var(--c-teal));animation:smBusyBlink 1s steps(2) infinite}
     #smBusy .sm-busy-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

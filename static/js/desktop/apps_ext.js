@@ -659,6 +659,13 @@
               <button class="btn btn-secondary btn-xs db-tab-btn" data-tab="postgres" id="tabBtnPostgres_${dbWinId}">PostgreSQL</button>
             </div>
             <div style="display:flex; align-items:center; gap:0.4rem;">
+              <button class="btn btn-secondary btn-xs" id="btnDownloadDb_${dbWinId}" style="font-size:0.72rem; padding:0.25rem 0.6rem;" title="Download this database to your computer">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                Download
+              </button>
+              <button class="btn btn-secondary btn-xs" id="btnExportDb_${dbWinId}" style="font-size:0.72rem; padding:0.25rem 0.6rem;" title="Export as SQL: structure, data or both">Export</button>
+              <button class="btn btn-secondary btn-xs" id="btnImportDb_${dbWinId}" style="font-size:0.72rem; padding:0.25rem 0.6rem;" title="Import a .sql or .sql.gz file">Import</button>
+              <button class="btn btn-secondary btn-xs" id="btnDeleteDb_${dbWinId}" style="font-size:0.72rem; padding:0.25rem 0.6rem;" title="Delete this database">Delete</button>
               <button class="btn btn-secondary btn-xs" id="btnBackupDb_${dbWinId}" style="font-size:0.72rem; padding:0.25rem 0.6rem;">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 1-Click Compressed Backup
@@ -942,8 +949,8 @@
           }
         };
 
-        // 1-Click Backup (SQLite file, or the database selected in the MySQL / PostgreSQL tab)
-        root.querySelector(`#btnBackupDb_${dbWinId}`).onclick = async () => {
+        // Current selection: SQLite file, or the database picked in the MySQL / PostgreSQL tab
+        const currentDbTarget = () => {
           let payload = null;
           if (activeTab === 'sqlite') {
             if (currentDbPath) payload = { type: 'sqlite', target: currentDbPath };
@@ -952,30 +959,238 @@
           }
           if (!payload) {
             DesktopModal.alert({ title: 'No Database', message: activeTab === 'sqlite' ? 'Open an SQLite database first.' : 'Connect to the database server and pick a database first.', type: 'warning' });
-            return;
           }
+          return payload;
+        };
+        const triggerBrowserDownload = (remotePath) => {
+          const a = document.createElement('a');
+          a.href = `/api/servers/${this.serverId}/files/download?path=${encodeURIComponent(remotePath)}`;
+          a.download = '';
+          document.body.appendChild(a); a.click(); a.remove();
+        };
+        const postJson = (url, body) => safeFetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-          const btn = root.querySelector(`#btnBackupDb_${dbWinId}`);
+        // Download: SQLite = the file itself. MySQL / PostgreSQL = dump to /tmp, send, delete the temp file.
+        root.querySelector(`#btnDownloadDb_${dbWinId}`).onclick = async () => {
+          const payload = currentDbTarget();
+          if (!payload) return;
+          if (payload.type === 'sqlite') { triggerBrowserDownload(payload.target); return; }
+          const btn = root.querySelector(`#btnDownloadDb_${dbWinId}`);
           btn.disabled = true;
           try {
-            const res = await safeFetchJson(`/api/servers/${this.serverId}/database/dump`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
-            });
+            const res = await postJson(`/api/servers/${this.serverId}/database/dump`, { ...payload, dest_dir: '/tmp' });
+            if (!res.success) { DesktopModal.alert({ title: 'Download Error', message: res.error, type: 'danger' }); return; }
+            triggerBrowserDownload(res.dump_file);
+            setTimeout(() => postJson(`/api/servers/${this.serverId}/database/dump/remove`, { path: res.dump_file }).catch(() => {}), 120000);
+          } finally { btn.disabled = false; }
+        };
 
-            if (res.success) {
-              DesktopModal.alert({
-                title: 'Backup Created',
-                message: `${res.message}\nSaved to remote path: ${res.dump_file}\nYou can download it via the SFTP File Manager.`,
-                type: 'success'
-              });
-            } else {
-              DesktopModal.alert({ title: 'Backup Error', message: res.error, type: 'danger' });
+        // 1-Click Backup: choose folder on the server, optionally also download
+        root.querySelector(`#btnBackupDb_${dbWinId}`).onclick = () => {
+          const payload = currentDbTarget();
+          if (!payload) return;
+          const container = root;
+          const backdrop = document.createElement('div');
+          backdrop.className = 'file-modal-backdrop';
+          let remembered = '/tmp';
+          try { remembered = localStorage.getItem('sm_backup_dir') || '/tmp'; } catch (_) {}
+          backdrop.innerHTML = `
+            <div class="file-modal-box">
+              <div class="file-modal-header"><span class="file-modal-title">Compressed Backup</span><button class="win-btn win-close" data-x>×</button></div>
+              <div class="file-modal-body">
+                <label style="display:block; margin-bottom:.4rem; color:var(--text-secondary); font-size:.75rem;">Save backup of <strong>${escapeHtml(payload.target)}</strong> in this folder on the server:</label>
+                <div style="display:flex; gap:.4rem;">
+                  <input type="text" data-bkdir class="form-control" value="${escapeHtml(remembered)}" style="flex:1; font-family:var(--font-mono); font-size:.78rem; padding:.35rem .6rem;">
+                  <button class="btn btn-secondary btn-sm" data-browse>Browse…</button>
+                </div>
+                <label style="display:flex; align-items:center; gap:.4rem; margin-top:.7rem; font-size:.76rem; color:var(--text-secondary); cursor:pointer;">
+                  <input type="checkbox" data-dl> Also download it to this computer
+                </label>
+                <div data-err style="display:none; color:var(--accent-rose); font-size:.72rem; margin-top:.5rem;"></div>
+              </div>
+              <div class="file-modal-footer">
+                <button class="btn btn-ghost btn-sm" data-cancel>Cancel</button>
+                <button class="btn btn-primary btn-sm" data-go>Back up</button>
+              </div>
+            </div>`;
+          container.appendChild(backdrop);
+          const q = (sel) => backdrop.querySelector(sel);
+          const close = () => backdrop.remove();
+          q('[data-x]').onclick = q('[data-cancel]').onclick = close;
+          q('[data-browse]').onclick = () => {
+            this.showDirectoryPicker({
+              serverId: this.serverId, initialPath: q('[data-bkdir]').value.trim() || '/tmp',
+              title: 'Choose backup folder',
+              onSelect: (dir) => { q('[data-bkdir]').value = dir; }
+            });
+          };
+          q('[data-go]').onclick = async () => {
+            const dir = q('[data-bkdir]').value.trim() || '/tmp';
+            const errEl = q('[data-err]'), go = q('[data-go]');
+            errEl.style.display = 'none'; go.disabled = true; go.textContent = 'Working…';
+            try {
+              const res = await postJson(`/api/servers/${this.serverId}/database/dump`, { ...payload, dest_dir: dir });
+              if (!res.success) { errEl.textContent = res.error; errEl.style.display = 'block'; return; }
+              try { localStorage.setItem('sm_backup_dir', dir); } catch (_) {}
+              const wantDl = q('[data-dl]').checked;
+              close();
+              if (wantDl) triggerBrowserDownload(res.dump_file);
+              DesktopModal.alert({ title: 'Backup Created', message: `${res.message}\nSaved on the server at: ${res.dump_file}`, type: 'success' });
+            } finally { go.disabled = false; go.textContent = 'Back up'; }
+          };
+        };
+
+        // ---- Export / Import / Delete ---------------------------------------------------------------
+        const dbModal = (title, bodyHtml, goText, danger) => {
+          const backdrop = document.createElement('div');
+          backdrop.className = 'file-modal-backdrop';
+          backdrop.innerHTML = `
+            <div class="file-modal-box">
+              <div class="file-modal-header"><span class="file-modal-title">${title}</span><button class="win-btn win-close" data-x>×</button></div>
+              <div class="file-modal-body">${bodyHtml}<div data-err style="display:none; color:var(--accent-rose); font-size:.72rem; margin-top:.5rem; white-space:pre-wrap;"></div></div>
+              <div class="file-modal-footer">
+                <button class="btn btn-ghost btn-sm" data-cancel>Cancel</button>
+                <button class="btn ${danger ? 'btn-danger' : 'btn-primary'} btn-sm" data-go>${goText}</button>
+              </div>
+            </div>`;
+          root.appendChild(backdrop);
+          const q = (sel) => backdrop.querySelector(sel);
+          const close = () => backdrop.remove();
+          q('[data-x]').onclick = q('[data-cancel]').onclick = close;
+          const fail = (m) => { const e = q('[data-err]'); e.textContent = m; e.style.display = 'block'; };
+          const busy = (on, text) => { const g = q('[data-go]'); const prev = g.dataset.prev || g.textContent; if (on) g.dataset.prev = prev; g.disabled = on; g.textContent = on ? text : (g.dataset.prev || goText); if (on) q('[data-err]').style.display = 'none'; };
+          return { q, close, fail, busy };
+        };
+        const labelOf = (payload) => payload.type === 'sqlite' ? payload.target : `${payload.target} (${payload.type === 'mysql' ? 'MySQL / MariaDB' : 'PostgreSQL'})`;
+        const fieldStyle = 'width:100%; font-size:.78rem; padding:.35rem .6rem;';
+        const lblStyle = 'display:block; margin:.6rem 0 .3rem; color:var(--text-secondary); font-size:.75rem;';
+        const reloadViews = (payload, gone) => {
+          if (payload.type === 'sqlite') {
+            if (gone) {
+              currentDbPath = '';
+              root.querySelector(`#inpSqlitePath_${dbWinId}`).value = '';
+              root.querySelector(`#badgeSqliteTablesCount_${dbWinId}`).textContent = '0';
+              root.querySelector(`#listSqliteTables_${dbWinId}`).innerHTML = '<div style="padding:1rem 0.5rem; text-align:center; color:var(--text-muted); font-size:0.75rem;">Database deleted. Open another one.</div>';
+            } else inspectSqlite(currentDbPath);
+          } else if (sqlViews[payload.type]) sqlViews[payload.type].connect();
+        };
+
+        // Export: SQL text with structure and / or data
+        root.querySelector(`#btnExportDb_${dbWinId}`).onclick = () => {
+          const payload = currentDbTarget();
+          if (!payload) return;
+          const m = dbModal('Export as SQL', `
+            <div style="font-size:.76rem; color:var(--text-secondary);">Export <strong>${escapeHtml(labelOf(payload))}</strong> as SQL text and download it.</div>
+            <label style="${lblStyle}">What to include</label>
+            <select data-content class="form-control" style="${fieldStyle}">
+              <option value="both">Structure and data</option><option value="structure">Structure only (tables, no rows)</option><option value="data">Data only (rows, no tables)</option>
+            </select>
+            <label style="${lblStyle}">File type</label>
+            <select data-compress class="form-control" style="${fieldStyle}">
+              <option value="1">Compressed (.sql.gz, smaller)</option><option value="0">Plain (.sql)</option>
+            </select>`, 'Export');
+          m.q('[data-go]').onclick = async () => {
+            m.busy(true, 'Exporting…');
+            try {
+              const res = await postJson(`/api/servers/${this.serverId}/database/dump`, {
+                ...payload, dest_dir: '/tmp', fmt: 'sql', content: m.q('[data-content]').value, compress: m.q('[data-compress]').value === '1' });
+              if (!res.success) { m.fail(res.error || 'Export failed'); return; }
+              m.close();
+              triggerBrowserDownload(res.dump_file);
+              setTimeout(() => postJson(`/api/servers/${this.serverId}/database/dump/remove`, { path: res.dump_file }).catch(() => {}), 120000);
+            } finally { m.busy(false); }
+          };
+        };
+
+        // Import: a .sql / .sql.gz from this computer or from the server
+        root.querySelector(`#btnImportDb_${dbWinId}`).onclick = () => {
+          const payload = currentDbTarget();
+          if (!payload) return;
+          const isSqlite = payload.type === 'sqlite';
+          const m = dbModal('Import SQL file', `
+            <label style="${lblStyle} margin-top:0;">Import into</label>
+            <label style="display:flex; gap:.4rem; align-items:center; font-size:.76rem; cursor:pointer;"><input type="radio" name="impTo_${dbWinId}" value="existing" checked> The selected database: <strong>${escapeHtml(payload.target)}</strong></label>
+            <label style="display:flex; gap:.4rem; align-items:center; font-size:.76rem; cursor:pointer; margin-top:.3rem;"><input type="radio" name="impTo_${dbWinId}" value="new"> A new ${isSqlite ? 'database file' : 'database'}</label>
+            <input type="text" data-newname class="form-control" style="${fieldStyle} margin-top:.3rem; display:none; font-family:var(--font-mono);" placeholder="${isSqlite ? '/full/path/new.db' : 'new_database_name'}">
+            <label style="${lblStyle}">SQL file</label>
+            <label style="display:flex; gap:.4rem; align-items:center; font-size:.76rem; cursor:pointer;"><input type="radio" name="impFrom_${dbWinId}" value="pc" checked> From this computer</label>
+            <input type="file" data-file accept=".sql,.gz" class="form-control" style="${fieldStyle} margin-top:.3rem;">
+            <label style="display:flex; gap:.4rem; align-items:center; font-size:.76rem; cursor:pointer; margin-top:.5rem;"><input type="radio" name="impFrom_${dbWinId}" value="server"> A file already on the server</label>
+            <div data-srvrow style="display:none; gap:.4rem; margin-top:.3rem;">
+              <input type="text" data-srvpath class="form-control" style="flex:1; ${fieldStyle} font-family:var(--font-mono);" placeholder="/path/backup.sql.gz">
+              <button class="btn btn-secondary btn-sm" data-browse>Browse…</button>
+            </div>
+            <div style="margin-top:.7rem; padding:.45rem .6rem; font-size:.72rem; line-height:1.5; color:var(--text-secondary); border:1px solid var(--border-color); border-radius:6px;">
+              The statements in the file run on the database. Tables with the same name can be replaced, and a failed import can leave the database partly changed. Export a copy first if it matters.
+            </div>`, 'Import');
+          const radio = (n) => (m.q(`input[name="${n}_${dbWinId}"]:checked`) || {}).value;
+          const sync = () => {
+            m.q('[data-newname]').style.display = radio('impTo') === 'new' ? 'block' : 'none';
+            m.q('[data-file]').style.display = radio('impFrom') === 'pc' ? 'block' : 'none';
+            m.q('[data-srvrow]').style.display = radio('impFrom') === 'server' ? 'flex' : 'none';
+          };
+          m.q('.file-modal-body').addEventListener('change', sync);
+          m.q('[data-browse]').onclick = () => this.showDirectoryPicker({
+            serverId: this.serverId, initialPath: '/tmp', title: 'Choose a .sql or .sql.gz file', selectFiles: true,
+            fileExtensions: ['.sql', '.gz'], onSelect: (pth) => { m.q('[data-srvpath]').value = pth; }
+          });
+          m.q('[data-go]').onclick = async () => {
+            const toNew = radio('impTo') === 'new';
+            const newName = m.q('[data-newname]').value.trim();
+            if (toNew && !newName) { m.fail('Enter the name of the new database.'); return; }
+            const fromPc = radio('impFrom') === 'pc';
+            const file = m.q('[data-file]').files[0];
+            let srvPath = m.q('[data-srvpath]').value.trim();
+            if (fromPc && !file) { m.fail('Choose a .sql or .sql.gz file.'); return; }
+            if (!fromPc && !srvPath) { m.fail('Enter or browse to the file on the server.'); return; }
+            try {
+              if (fromPc) {
+                m.busy(true, 'Uploading…');
+                const name = `sm_import_${Date.now()}_${file.name.replace(/[^A-Za-z0-9_.\-]/g, '_')}`;
+                const fd = new FormData();
+                fd.append('dest_dir', '/tmp'); fd.append('overwrite', 'true'); fd.append('files', new File([file], name));
+                const up = await safeFetchJson(`/api/servers/${this.serverId}/files/upload`, { method: 'POST', body: fd });
+                if (!up.success) { m.fail(up.error || 'Upload failed'); return; }
+                srvPath = '/tmp/' + name;
+              }
+              m.busy(true, 'Importing…');
+              const res = await postJson(`/api/servers/${this.serverId}/database/import`, {
+                ...payload, target: toNew ? newName : payload.target, file_path: srvPath, create: toNew, cleanup: fromPc });
+              if (!res.success) { m.fail(res.error || 'Import failed'); return; }
+              m.close();
+              if (isSqlite && toNew) { root.querySelector(`#inpSqlitePath_${dbWinId}`).value = newName; inspectSqlite(newName); }
+              else reloadViews(payload, false);
+              DesktopModal.alert({ title: 'Import Complete', message: res.message || 'Imported.', type: 'success' });
+            } finally { m.busy(false); }
+          };
+        };
+
+        // Delete: two confirmations (the second click is the final "yes")
+        root.querySelector(`#btnDeleteDb_${dbWinId}`).onclick = () => {
+          const payload = currentDbTarget();
+          if (!payload) return;
+          const m = dbModal('Delete database', `
+            <div data-msg style="font-size:.78rem; color:var(--text-primary); font-weight:600;">Delete this ${payload.type === 'sqlite' ? 'database file' : 'database and everything in it'}?</div>
+            <div style="font-size:.76rem; color:var(--text-secondary); margin-top:.4rem; font-family:var(--font-mono); word-break:break-all;">${escapeHtml(labelOf(payload))}</div>
+            <div data-sub style="font-size:.72rem; color:var(--text-muted); margin-top:.5rem;">Export a copy first if you may need it.</div>`, 'Delete', true);
+          let armed = false;
+          m.q('[data-go]').onclick = async () => {
+            if (!armed) {
+              armed = true;
+              m.q('[data-msg]').textContent = 'Are you sure? This is permanent and cannot be undone.';
+              m.q('[data-sub]').textContent = 'Click the button again to delete it now.';
+              m.q('[data-go]').textContent = 'Yes, delete forever';
+              return;
             }
-          } finally {
-            btn.disabled = false;
-          }
+            m.busy(true, 'Deleting…');
+            try {
+              const res = await postJson(`/api/servers/${this.serverId}/database/drop`, { ...payload, confirm: payload.target });
+              if (!res.success) { m.fail(res.error || 'Delete failed'); return; }
+              m.close();
+              reloadViews(payload, true);
+              DesktopModal.alert({ title: 'Deleted', message: res.message || 'Deleted.', type: 'success' });
+            } finally { m.busy(false); }
+          };
         };
 
         if (params.path) {

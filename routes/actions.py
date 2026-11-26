@@ -7,8 +7,77 @@ from models import db
 from models.action import CustomAction
 from models.server import Server
 from services.action_service import ActionExecutionService
+from services import ssh_keys
+from services.ssh_manager import ssh_manager
+from services.sftp import SFTPService
 
 actions_bp = Blueprint('actions', __name__, url_prefix='/api/actions')
+
+
+XFER_KEY = '~/.ssh/shellman_xfer'
+
+
+def _dest_from(data):
+    """Destination info for {{dest_*}} placeholders, from the server the user picked when running the action."""
+    d = data.get('dest') or {}
+    if not d.get('server_id'):
+        return None
+    dst = Server.query.get(int(d['server_id']))
+    if not dst:
+        raise ValueError('Destination server not found')
+    folder = (d.get('dir') or '~').strip() or '~'
+    if folder == '~' or folder.startswith('~/'):
+        home = SFTPService._home_of(dst).rstrip('/')
+        folder = home + folder[1:]
+    return {'host': dst.host, 'port': dst.port, 'user': dst.username, 'dir': folder, 'name': dst.name}
+
+
+@actions_bp.route('/link-server', methods=['POST'])
+@login_required
+def link_server():
+    """One-time trust: a key on the source server is allowed to log in to the destination, so a script run on the
+    source can send straight to the destination. No password or private key of the destination is ever sent out."""
+    data = request.get_json() or {}
+    src = Server.query.get(int(data.get('source_id') or 0))
+    dst = Server.query.get(int(data.get('dest_id') or 0))
+    if not src or not dst:
+        return jsonify({'success': False, 'error': 'Pick a valid source and destination server'}), 400
+    if src.id == dst.id:
+        return jsonify({'success': False, 'error': 'Source and destination are the same server'}), 400
+    for sv in (src, dst):
+        if (getattr(sv, 'kind', None) or 'ssh') != 'ssh':
+            return jsonify({'success': False, 'error': f'"{sv.name}" is not a plain SSH server. Direct transfer needs plain SSH on both.'}), 400
+    try:
+        code, out, err = ssh_manager.execute(src, f"[ -f {XFER_KEY}.pub ] && [ -f {XFER_KEY} ] && cat {XFER_KEY}.pub", timeout=30)
+        pub = out.strip() if code == 0 else ''
+        if not pub:
+            import base64, shlex
+            priv, pub = ssh_keys.generate('ed25519')
+            b64 = base64.b64encode(priv.encode()).decode()
+            code, _, err = ssh_manager.execute(src, (
+                "umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
+                f"echo {b64} | base64 -d > {XFER_KEY} && chmod 600 {XFER_KEY} && "
+                f"echo {shlex.quote(pub)} > {XFER_KEY}.pub"), timeout=30)
+            if code != 0:
+                return jsonify({'success': False, 'error': f'Could not write the key on {src.name}: {err.strip()[:200]}'}), 500
+        import shlex
+        blob = pub.split()[1]
+        code, _, err = ssh_manager.execute(dst, (
+            "umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && "
+            f"(grep -qF {shlex.quote(blob)} ~/.ssh/authorized_keys || echo {shlex.quote(pub)} >> ~/.ssh/authorized_keys)"), timeout=30)
+        if code != 0:
+            return jsonify({'success': False, 'error': f'Could not authorise the key on {dst.name}: {err.strip()[:200]}'}), 500
+        test = (f"ssh -i {XFER_KEY} -p {int(dst.port)} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new "
+                f"-o ConnectTimeout=15 {shlex.quote(dst.username)}@{shlex.quote(dst.host)} echo linked")
+        code, out, err = ssh_manager.execute(src, test, timeout=40)
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+    ok = code == 0 and 'linked' in out
+    audit('action.link', target=f"{src.name} -> {dst.name}", ok=ok)
+    if not ok:
+        return jsonify({'success': False, 'error': f'{src.name} cannot reach {dst.name} directly: {(err or out).strip()[:200] or "no route / port blocked"}'}), 502
+    return jsonify({'success': True})
+
 
 @actions_bp.route('', methods=['GET'])
 @login_required
@@ -152,13 +221,17 @@ def preview_action(action_id):
     if not server:
         return jsonify({'success': False, 'error': 'Valid target server is required'}), 400
 
-    resolved = ActionExecutionService.resolve_variables(
-        template=action.command,
-        server=server,
-        selected_path=data.get('selected_path', ''),
-        selected_paths=data.get('selected_paths', []),
-        current_dir=data.get('current_dir', '/')
-    )
+    try:
+        resolved = ActionExecutionService.resolve_variables(
+            template=action.command,
+            server=server,
+            selected_path=data.get('selected_path', ''),
+            selected_paths=data.get('selected_paths', []),
+            current_dir=data.get('current_dir', '/'),
+            dest=_dest_from(data)
+        )
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
 
     return jsonify({
         'success': True,
@@ -179,13 +252,17 @@ def execute_action(action_id):
     if not server:
         return jsonify({'success': False, 'error': 'Valid target server is required'}), 400
 
-    result = ActionExecutionService.execute_action(
-        server=server,
-        action=action,
-        selected_path=data.get('selected_path', ''),
-        selected_paths=data.get('selected_paths', []),
-        current_dir=data.get('current_dir', '/')
-    )
+    try:
+        result = ActionExecutionService.execute_action(
+            server=server,
+            action=action,
+            selected_path=data.get('selected_path', ''),
+            selected_paths=data.get('selected_paths', []),
+            current_dir=data.get('current_dir', '/'),
+            dest=_dest_from(data)
+        )
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
 
     audit('action.run', target=f"{action.name} on {server.name}", detail=str(data.get('selected_path') or data.get('current_dir') or ''), ok=bool(result['success']))
     return jsonify({

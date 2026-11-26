@@ -5,7 +5,7 @@ from routes.auth_helpers import login_required
 from models.server import Server
 from services.database_service import database_service
 from services.audit import audit
-from services.sqlserver_service import MySql, Postgres
+from services.sqlserver_service import MySql, Postgres, set_remote
 from services.ssh_manager import ssh_manager
 
 logger = logging.getLogger('shellman.routes.database')
@@ -69,6 +69,10 @@ def _creds(default_user):
     data = request.get_json(silent=True) or {}
     user = (data.get('user') or default_user).strip()
     password = data.get('password') or None
+    bad = set_remote(data.get('host'))
+    if bad:
+        from flask import abort, make_response
+        abort(make_response(jsonify({'success': False, 'error': bad}), 400))
     return data, user, password
 
 
@@ -142,7 +146,55 @@ def dump_database(server_id):
 
     if not target:
         return jsonify({'success': False, 'error': 'Database name or path is required.'}), 400
+    bad = set_remote(data.get('host'))
+    if bad:
+        return jsonify({'success': False, 'error': bad}), 400
 
-    res = database_service.dump_database(server, db_type, target, user=user, password=password)
+    res = database_service.dump_database(server, db_type, target, user=user, password=password,
+                                         dest_dir=data.get('dest_dir'), content=data.get('content') or 'both',
+                                         compress=data.get('compress', True) is not False, fmt=data.get('fmt'))
     audit('database.dump', target=f'{db_type}:{target}', ok=bool(res.get('success')))
+    return jsonify(res)
+
+
+@database_bp.route('/api/servers/<int:server_id>/database/dump/remove', methods=['POST'])
+@login_required
+def remove_dump(server_id):
+    server = Server.query.get_or_404(server_id)
+    data = request.get_json(silent=True) or {}
+    res = database_service.remove_dump(server, data.get('path') or '')
+    audit('database.dump.remove', target=data.get('path') or '', ok=bool(res.get('success')))
+    return jsonify(res)
+
+
+@database_bp.route('/api/servers/<int:server_id>/database/drop', methods=['POST'])
+@login_required
+def drop_database(server_id):
+    """Delete a database (the caller sends the exact name back as `confirm`)."""
+    server = Server.query.get_or_404(server_id)
+    data = request.get_json(silent=True) or {}
+    db_type = (data.get('type') or 'sqlite').strip().lower()
+    bad = set_remote(data.get('host'))
+    if bad:
+        return jsonify({'success': False, 'error': bad}), 400
+    res = database_service.drop_database(server, db_type, data.get('target') or '', user=(data.get('user') or '').strip() or None,
+                                         password=data.get('password') or None, confirm=data.get('confirm') or '')
+    audit('database.drop', target=f"{db_type}:{data.get('target') or ''}", ok=bool(res.get('success')))
+    return jsonify(res)
+
+
+@database_bp.route('/api/servers/<int:server_id>/database/import', methods=['POST'])
+@login_required
+def import_database(server_id):
+    """Run a .sql / .sql.gz file that is already on the server (uploaded to /tmp by the browser, or picked there)."""
+    server = Server.query.get_or_404(server_id)
+    data = request.get_json(silent=True) or {}
+    db_type = (data.get('type') or 'sqlite').strip().lower()
+    bad = set_remote(data.get('host'))
+    if bad:
+        return jsonify({'success': False, 'error': bad}), 400
+    res = database_service.import_database(server, db_type, data.get('target') or '', data.get('file_path') or '',
+                                           user=(data.get('user') or '').strip() or None, password=data.get('password') or None,
+                                           create=bool(data.get('create')), cleanup=bool(data.get('cleanup')))
+    audit('database.import', target=f"{db_type}:{data.get('target') or ''}", ok=bool(res.get('success')))
     return jsonify(res)

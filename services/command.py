@@ -93,9 +93,9 @@ for p in glob.glob('/proc/[0-9]*/smaps_rollup'):
     except Exception:
         pass
 
-out = subprocess.check_output(['ps', '-eo', 'pid,user:32,%cpu,%mem,vsz,rss,stat,comm,args', '--no-headers'], text=True)
+out = subprocess.check_output(['ps', '-eo', 'pid,user:32,%cpu,%mem,vsz,rss,stat,comm,args', '--no-headers'], universal_newlines=True)
 procs = []
-for line in out.splitlines()[:250]:
+for line in out.splitlines():
     parts = line.strip().split(None, 8)
     if len(parts) >= 8:
         try:
@@ -117,7 +117,7 @@ for line in out.splitlines()[:250]:
         except Exception:
             pass
 print(json.dumps(procs))
-" 2>/dev/null || ps -eo pid,user:32,%cpu,%mem,vsz,rss,stat,comm,args --no-headers | head -n 200
+" 2>/dev/null || ps -eo pid,user:32,%cpu,%mem,vsz,rss,stat,comm,args --no-headers --sort=-rss 2>/dev/null || ps -eo pid,user:32,%cpu,%mem,vsz,rss,stat,comm,args --no-headers
 """
         _, stdout, _ = ssh_manager.execute(server, script, timeout=10)
         stdout_str = stdout.strip()

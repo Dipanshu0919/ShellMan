@@ -4,6 +4,8 @@ Everything runs with the database's own command line client on the remote server
 127.0.0.1, so no database port has to be opened. Queries are strictly read-only: only one statement is accepted
 (comments are removed first), only SELECT-like statements are allowed, and the session itself is read-only on the
 database side as well, so a statement that slips past the checks still cannot change data.
+The only write paths are the admin() methods (import a file, create / drop a database). Their routes are behind the
+viewer block and ask for an explicit choice or a typed name.
 
 Passwords are handed to the client in an environment variable (MYSQL_PWD / PGPASSWORD), never on the command line,
 and are never written to logs or the audit trail.
@@ -13,6 +15,7 @@ import io
 import logging
 import re
 import shlex
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -140,6 +143,40 @@ def _first_error(stderr: str, stdout: str = '') -> str:
     return (lines[0] if lines else text) or 'The database did not answer.'
 
 
+_ctx = threading.local()
+SAFE_HOST_RE = re.compile(r'^[A-Za-z0-9._\-]{1,253}$')
+
+
+def set_remote(host: Optional[str]) -> Optional[str]:
+    """Remote database host for this request ("host" or "host:port"; blank = the server's own socket).
+    Returns an error text when the value is not acceptable."""
+    _ctx.host, _ctx.port = None, None
+    host = (host or '').strip()
+    if not host:
+        return None
+    port = None
+    if host.count(':') == 1:
+        host, _, p = host.partition(':')
+        if not p.isdigit() or not (1 <= int(p) <= 65535):
+            return 'The port must be a number from 1 to 65535.'
+        port = int(p)
+    if not SAFE_HOST_RE.match(host):
+        return 'The database host contains characters that are not allowed.'
+    _ctx.host, _ctx.port = host, port
+    return None
+
+
+def _remote() -> Tuple[Optional[str], Optional[int]]:
+    return getattr(_ctx, 'host', None), getattr(_ctx, 'port', None)
+
+
+def _mysql_net() -> str:
+    host, port = _remote()
+    if not host:
+        return ''
+    return f'--protocol=TCP -h {shlex.quote(host)}' + (f' -P {int(port)}' if port else '')
+
+
 def _bad_user(user: str) -> Optional[str]:
     if not SAFE_USER_RE.match(user or ''):
         return 'The user name contains characters that are not allowed.'
@@ -157,6 +194,8 @@ class MySql:
     @staticmethod
     def _argv(user: str, database: Optional[str], extra: str, readonly: bool = True) -> str:
         parts = ['-u', shlex.quote(user)]
+        if _mysql_net():
+            parts.append(_mysql_net())
         if database:
             parts += ['-D', shlex.quote(database)]
         parts += ['--batch', '--default-character-set=utf8mb4']
@@ -174,7 +213,7 @@ class MySql:
         pipe = f" | head -n {int(tail)}" if tail else ''
         cmd = f'{MYSQL_PREFIX}{env}"$B" {argv}{pipe}'
         code, out, err = ssh_manager.execute(server, cmd, timeout=timeout)
-        if not out.strip() and not password and _AUTH_HINTS.search(err or ''):
+        if not out.strip() and not password and not _remote()[0] and _AUTH_HINTS.search(err or ''):
             cmd2 = f'{MYSQL_PREFIX}sudo -n "$B" {argv}{pipe}'
             code2, out2, err2 = ssh_manager.execute(server, cmd2, timeout=timeout)
             if out2.strip() or code2 == 0:
@@ -251,13 +290,37 @@ class MySql:
         return {'success': True, 'columns': columns, 'rows': rows[:MAX_ROWS], 'row_count': min(len(rows), MAX_ROWS),
                 'elapsed_ms': ms, 'truncated': truncated}
 
+
     @classmethod
-    def dump(cls, server, database: str, user: str, password: Optional[str], dump_file: str) -> Tuple[int, str, str]:
+    def admin(cls, server, user: str, password: Optional[str], database: Optional[str], sql: Optional[str] = None,
+              in_file: Optional[str] = None, timeout: int = 1800) -> Tuple[int, str, str]:
+        """Write access (import a file, DROP / CREATE DATABASE). Only the import and drop routes call this."""
+        env = f"MYSQL_PWD={shlex.quote(password)} " if password else ''
+        argv = cls._argv(user, database, f"-e {shlex.quote(sql)}" if sql is not None else '', readonly=False)
+        feed, pipe = '', ''
+        if in_file:
+            q = shlex.quote(in_file)
+            feed = (f"if [ ! -r {q} ]; then echo 'Cannot read the file on the server.' >&2; exit 2; fi; "
+                    f"case {q} in *.gz) gzip -t {q} || {{ echo 'The .gz file is damaged.' >&2; exit 3; }}; SRC='gzip -dc';; *) SRC=cat;; esac; ")
+            pipe = f"$SRC < {q} | "
+        cmd = f'{MYSQL_PREFIX}{feed}{pipe}{env}"$B" {argv}'
+        code, out, err = ssh_manager.execute(server, cmd, timeout=timeout)
+        if code != 0 and not password and not _remote()[0] and _AUTH_HINTS.search(err or ''):
+            code2, out2, err2 = ssh_manager.execute(server, f'{MYSQL_PREFIX}{feed}{pipe}sudo -n "$B" {argv}', timeout=timeout)
+            if code2 == 0 or not _AUTH_HINTS.search(err2 or ''):
+                return code2, out2, err2
+        return code, out, err
+
+    @classmethod
+    def dump(cls, server, database: str, user: str, password: Optional[str], dump_file: str,
+             content: str = 'both') -> Tuple[int, str, str]:
         env = f"MYSQL_PWD={shlex.quote(password)} " if password else ''
         d = ('umask 077; B=$(command -v mysqldump || command -v mariadb-dump) || '
              '{ echo "No mysqldump or mariadb-dump found on this server." >&2; exit 127; }; ')
-        args = f'-u {shlex.quote(user)} --single-transaction --routines {shlex.quote(database)}'
-        return _dump_via_file(server, d, env + '"$B"', 'sudo -n "$B"', args, dump_file, not password)
+        net = _mysql_net()
+        what = {'structure': '--no-data --routines', 'data': '--no-create-info'}.get(content, '--routines')
+        args = f'-u {shlex.quote(user)} {net} --single-transaction {what} {shlex.quote(database)}'
+        return _dump_via_file(server, d, env + '"$B"', 'sudo -n "$B"', args, dump_file, not password and not net)
 
 
 # =========================================================================== PostgreSQL
@@ -276,8 +339,11 @@ class Postgres:
         flags = ('--csv ' if csv_out else '-A -t ') + '-P null=NULL -c ' + shlex.quote(sql)
         pipe = f" | head -n {int(tail)}" if tail else ''
         base = cls._base(user, database)
-        if password:
-            cmd = f"{PG_PREFIX}PGOPTIONS={shlex.quote(opts)} PGPASSWORD={shlex.quote(password)} {base} -h 127.0.0.1 {flags}{pipe}"
+        rhost, rport = _remote()
+        if password or rhost:
+            hostarg = f"-h {shlex.quote(rhost or '127.0.0.1')}" + (f" -p {int(rport)}" if rport else '')
+            pw = f"PGPASSWORD={shlex.quote(password)} " if password else ''
+            cmd = f"{PG_PREFIX}PGOPTIONS={shlex.quote(opts)} {pw}{base} {hostarg} {flags}{pipe}"
             return ssh_manager.execute(server, cmd, timeout=timeout)
         cmd = f"{PG_PREFIX}PGOPTIONS={shlex.quote(opts)} {base} {flags}{pipe}"
         code, out, err = ssh_manager.execute(server, cmd, timeout=timeout)
@@ -362,24 +428,55 @@ class Postgres:
         return {'success': True, 'columns': columns, 'rows': rows[:MAX_ROWS], 'row_count': min(len(rows), MAX_ROWS),
                 'elapsed_ms': ms, 'truncated': truncated}
 
+
     @classmethod
-    def dump(cls, server, database: str, user: str, password: Optional[str], dump_file: str) -> Tuple[int, str, str]:
+    def admin(cls, server, user: str, password: Optional[str], database: Optional[str], sql: Optional[str] = None,
+              in_file: Optional[str] = None, timeout: int = 1800) -> Tuple[int, str, str]:
+        """Write access (import a file, DROP / CREATE DATABASE). Only the import and drop routes call this."""
+        base = cls._base(user, database or 'postgres')
+        flags = '-v ON_ERROR_STOP=1 ' + (f"-c {shlex.quote(sql)}" if sql is not None else '-f -')
+        feed, pipe = '', ''
+        if in_file:
+            q = shlex.quote(in_file)
+            feed = (f"if [ ! -r {q} ]; then echo 'Cannot read the file on the server.' >&2; exit 2; fi; "
+                    f"case {q} in *.gz) gzip -t {q} || {{ echo 'The .gz file is damaged.' >&2; exit 3; }}; SRC='gzip -dc';; *) SRC=cat;; esac; ")
+            pipe = f"$SRC < {q} | "
+        rhost, rport = _remote()
+        if password or rhost:
+            hostarg = f"-h {shlex.quote(rhost or '127.0.0.1')}" + (f" -p {int(rport)}" if rport else '')
+            pw = f"PGPASSWORD={shlex.quote(password)} " if password else ''
+            return ssh_manager.execute(server, f"{PG_PREFIX}{feed}{pipe}{pw}{base} {hostarg} {flags}", timeout=timeout)
+        code, out, err = ssh_manager.execute(server, f"{PG_PREFIX}{feed}{pipe}{base} {flags}", timeout=timeout)
+        if code != 0 and _AUTH_HINTS.search(err or ''):
+            code2, out2, err2 = ssh_manager.execute(server, f"{PG_PREFIX}{feed}{pipe}$AS {base} {flags}", timeout=timeout)
+            if code2 == 0 or not _AUTH_HINTS.search(err2 or ''):
+                return code2, out2, err2
+        return code, out, err
+
+    @classmethod
+    def dump(cls, server, database: str, user: str, password: Optional[str], dump_file: str,
+             content: str = 'both') -> Tuple[int, str, str]:
+        what = {'structure': '--schema-only ', 'data': '--data-only '}.get(content, '')
         head = ('umask 077; command -v pg_dump >/dev/null 2>&1 || '
                 '{ echo "No pg_dump found on this server." >&2; exit 127; }; ')
-        if password:
-            return _dump_via_file(server, head, f'PGPASSWORD={shlex.quote(password)} pg_dump -h 127.0.0.1', None,
-                                  f'-U {shlex.quote(user)} {shlex.quote(database)}', dump_file, False)
+        rhost, rport = _remote()
+        if password or rhost:
+            hostarg = f"-h {shlex.quote(rhost or '127.0.0.1')}" + (f" -p {int(rport)}" if rport else '')
+            pw = f"PGPASSWORD={shlex.quote(password)} " if password else ''
+            return _dump_via_file(server, head, f'{pw}pg_dump {hostarg}', None,
+                                  f'{what}-U {shlex.quote(user)} {shlex.quote(database)}', dump_file, False)
         return _dump_via_file(server, head + PG_PREFIX, f'pg_dump', '$AS pg_dump',
-                              f'-U {shlex.quote(user)} {shlex.quote(database)}', dump_file, True,
-                              sudo_args=shlex.quote(database))
+                              f'{what}-U {shlex.quote(user)} {shlex.quote(database)}', dump_file, True,
+                              sudo_args=what + shlex.quote(database))
 
 
 def _dump_via_file(server, head: str, plain: str, fallback: Optional[str], args: str, dump_file: str,
                    allow_fallback: bool, sudo_args: Optional[str] = None) -> Tuple[int, str, str]:
     """Write the dump to a .sql file first (so a failing dump is never mistaken for an empty success), then gzip it."""
-    sql = dump_file[:-3] if dump_file.endswith('.gz') else dump_file + '.sql'
+    gz = dump_file.endswith('.gz')
+    sql = dump_file[:-3] if gz else dump_file
     q_sql, q_gz = shlex.quote(sql), shlex.quote(dump_file)
-    finish = f'gzip -f {q_sql} && chmod 600 {q_gz} && ls -lh {q_gz}'
+    finish = f'gzip -f {q_sql} && chmod 600 {q_gz} && ls -lh {q_gz}' if gz else f'chmod 600 {q_sql} && ls -lh {q_sql}'
 
     def script(binary, a):
         return f'{head}{binary} {a} > {q_sql} && {finish} || {{ rc=$?; rm -f {q_sql} {q_gz}; exit $rc; }}'

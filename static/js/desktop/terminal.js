@@ -10,7 +10,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
       if (existing && existing.termServerId === this.serverId && typeof existing.addTerminalTab === 'function') {
         if (existing.isMinimized) WindowManager.restoreWindow(existing.id);
         WindowManager.focusWindow(existing.id);
-        if (params.newWindow || params.path || params.cwd) existing.addTerminalTab({ path: params.path || params.cwd || '' });
+        if (params.newWindow || params.path || params.cwd) existing.addTerminalTab({ path: params.path || params.cwd || '', command: params.command || '' });
         return existing;
       }
     }
@@ -143,8 +143,17 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
           if (active === sess) activate(sessions[Math.min(i, sessions.length - 1)]);
         };
 
+        // Turns a (multi-line) command into one safe keystroke payload for the shell
+        const buildRunPayload = (cmd) => {
+          const b64 = btoa(unescape(encodeURIComponent(cmd)));
+          if (b64.length <= 3000) return `clear; ( eval "$(echo ${b64} | base64 -d)" )\n`;
+          const f = `/tmp/.shellman_act_${Date.now()}`;
+          return `cat > ${f} <<'SMEOF'\n${b64.match(/.{1,76}/g).join('\n')}\nSMEOF\nclear; ( eval "$(base64 -d ${f})" ); rm -f ${f}\n`;
+        };
+
         const createSession = (opts = {}) => {
           const path = opts.path || '';
+          let pendingCommand = opts.command || '';
           const folder = path ? (path.split('/').filter(Boolean).pop() || path) : '';
           const sess = {
             id: ++counter, path, idleMin: 0, dotClass: 'connected', statusText: 'PTY Active',
@@ -234,6 +243,14 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
               setStatus('PTY Active', 'connected');
               sess.sendResize();
               if (active === sess) term.focus();
+              if (pendingCommand) {
+                const payload = buildRunPayload(pendingCommand);
+                pendingCommand = '';
+                // wait for the shell prompt and the initial cd before typing the command
+                setTimeout(() => {
+                  if (sess.socket && sess.socket.readyState === WebSocket.OPEN) sess.socket.send(JSON.stringify({ type: 'input', data: payload }));
+                }, 1200);
+              }
               // Keep-alive so proxies / NAT (nginx, Cloudflare, mobile networks) do not drop a quiet socket.
               clearInterval(sess.pingTimer);
               sess.pingTimer = setInterval(() => {
@@ -245,6 +262,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
               try {
                 const msg = JSON.parse(evt.data);
                 if (msg.type === 'data') term.write(msg.data);
+                else if (msg.type === 'open_file') DesktopApps.launch('code', { path: msg.path });
                 else if (msg.type === 'closed') {
                   term.write(msg.data || '\r\n[Session Disconnected]\r\n');
                   setStatus('Closed', 'disconnected');
@@ -338,7 +356,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
         };
 
         winObj.addTerminalTab = (o) => createSession(o || {});
-        createSession({ path: initialPath });
+        createSession({ path: initialPath, command: params.command || '' });
 
         setTimeout(fitActive, 120);
         winObj.onResize = fitActive;

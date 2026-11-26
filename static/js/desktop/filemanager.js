@@ -616,6 +616,76 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           }
         };
 
+        // Actions that use {{dest_*}} ask for a destination server first; ShellMan links the two servers (one-time key).
+        let actDest = null;
+        const actDestExtra = () => (actDest ? { dest: actDest } : {});
+        const needsDest = (act) => /\{\{\s*dest_/.test(act.command || '');
+        const pickActionDest = async (act) => {
+          let list = [];
+          try {
+            const r = await fetch('/api/servers/list');
+            const j = await r.json();
+            list = (j.servers || []).filter(sv => sv.id !== this.serverId && (sv.kind || 'ssh') === 'ssh');
+          } catch (_) {}
+          if (!list.length) {
+            if (window.showToast) window.showToast('Add another SSH server first - nothing to send to', 'warning');
+            return null;
+          }
+          const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+          return new Promise((resolve) => {
+            let done = false;
+            const finish = (v) => { if (!done) { done = true; resolve(v); } };
+            const { backdrop } = showModal(
+              `${act.name}: choose destination`,
+              `
+                <div>
+                  <label style="display:block; margin-bottom:0.3rem; color:var(--text-secondary); font-size:0.75rem;">Destination server</label>
+                  <select id="adSrv_${fileWinId}" class="form-control" style="width:100%; font-size:0.8rem; margin-bottom:0.6rem;">
+                    ${list.map(sv => `<option value="${sv.id}">${esc(sv.name)}${sv.host ? ' (' + esc(sv.host) + ')' : ''}</option>`).join('')}
+                  </select>
+                  <label style="display:block; margin-bottom:0.3rem; color:var(--text-secondary); font-size:0.75rem;">Destination folder on that server</label>
+                  <div style="display:flex; gap:0.4rem; margin-bottom:0.5rem;">
+                    <input type="text" id="adDir_${fileWinId}" class="form-control" value="~" style="flex:1; font-size:0.8rem; padding:0.35rem 0.6rem;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="adBrowse_${fileWinId}">Browse...</button>
+                  </div>
+                  <div style="font-size:0.7rem; color:var(--text-muted);">First use links the two servers with a key made for this. The destination's password and keys are not sent anywhere.</div>
+                  <div id="adErr_${fileWinId}" style="display:none; color:var(--accent-rose); font-size:0.72rem; margin-top:0.4rem; padding:0.3rem 0.5rem; background:rgba(244,63,94,0.1); border-radius:4px;"></div>
+                </div>
+              `,
+              async (modalEl) => {
+                const errEl = modalEl.querySelector(`#adErr_${fileWinId}`);
+                const destId = parseInt(modalEl.querySelector(`#adSrv_${fileWinId}`).value, 10);
+                const dir = modalEl.querySelector(`#adDir_${fileWinId}`).value.trim() || '~';
+                try {
+                  const r = await fetch('/api/actions/link-server', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ source_id: this.serverId, dest_id: destId })
+                  });
+                  const j = await r.json();
+                  if (!j.success) { errEl.style.display = 'block'; errEl.textContent = j.error || 'Could not link the servers'; return false; }
+                } catch (e) { errEl.style.display = 'block'; errEl.textContent = 'Network error: ' + e; return false; }
+                finish({ server_id: destId, dir });
+                return true;
+              },
+              'Continue'
+            );
+            const q = (id) => backdrop.querySelector(`#${id}_${fileWinId}`);
+            const obs = new MutationObserver(() => { if (!document.body.contains(backdrop)) { obs.disconnect(); finish(null); } });
+            obs.observe(document.body, { childList: true, subtree: true });
+            q('adBrowse').onclick = () => {
+              const sid = parseInt(q('adSrv').value, 10);
+              const sv = list.find(x => x.id === sid);
+              DesktopApps.showDirectoryPicker({
+                serverId: sid,
+                initialPath: q('adDir').value.trim() || '/',
+                title: `Select Destination Folder on ${sv ? sv.name : 'Server'}`,
+                onSelect: (p) => { q('adDir').value = p; }
+              });
+            };
+            q('adSrv').addEventListener('change', () => { q('adDir').value = '~'; });
+          });
+        };
+
         const showActionConfirmModal = (action, preview, targetPath, targetPaths) => {
           showModal(
             `Confirm Action: ${action.name}`,
@@ -715,7 +785,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   server_id: this.serverId,
                   selected_path: targetPath,
                   selected_paths: targetPaths,
-                  current_dir: currentPath
+                  current_dir: currentPath,
+                  ...actDestExtra()
                 })
               });
               const data = await resp.json();
@@ -788,7 +859,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                     server_id: this.serverId,
                     selected_path: targetPath,
                     selected_paths: targetPaths,
-                    current_dir: currentPath
+                    current_dir: currentPath,
+                    ...actDestExtra()
                   })
                 });
                 const pRes = await pResp.json();
@@ -1169,6 +1241,9 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                         </div>
                       </div>
                       <div style="display:flex; align-items:center; gap:0.35rem; flex-shrink:0;">
+                        <button class="custom-action-edit-btn" data-action-edit="${act.id}" title="Edit ${escapeHtml(act.name)}">
+                          <svg style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                        </button>
                         <button class="custom-action-del-btn" data-action-del="${act.id}" title="Delete ${escapeHtml(act.name)}">
                           <svg style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path></svg>
                         </button>
@@ -1180,9 +1255,14 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   `;
                 }).join('');
 
-                const handleTrigger = (actId) => {
+                const handleTrigger = async (actId) => {
                   const act = res.actions.find(a => a.id === actId);
                   if (act) {
+                    actDest = null;
+                    if (needsDest(act)) {
+                      actDest = await pickActionDest(act);
+                      if (!actDest) return;
+                    }
                     if (act.require_confirm) {
                       fetch(`/api/actions/${act.id}/preview`, {
                         method: 'POST',
@@ -1191,7 +1271,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                           server_id: this.serverId,
                           selected_path: targetPath,
                           selected_paths: targetPaths,
-                          current_dir: currentPath
+                          current_dir: currentPath,
+                          ...actDestExtra()
                         })
                       })
                       .then(r => r.json())
@@ -1213,6 +1294,14 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   btn.onclick = (e) => {
                     e.stopPropagation();
                     handleTrigger(parseInt(btn.dataset.actionRun, 10));
+                  };
+                });
+
+                listEl.querySelectorAll('[data-action-edit]').forEach(btn => {
+                  btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const act = res.actions.find(a => a.id === parseInt(btn.dataset.actionEdit, 10));
+                    if (act) showCustomActionBuilderModal(act);
                   };
                 });
 
