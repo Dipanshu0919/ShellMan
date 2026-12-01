@@ -1,6 +1,6 @@
 # Cloudflare Integration Guide
 
-ShellMan includes an operator-level Cloudflare Domain & DNS manager. The integration connects to your personal Cloudflare account once to manage zones, configure DNS records, and link domains to your servers.
+ShellMan includes an operator-level Cloudflare Domain & DNS manager. The integration connects to one or more Cloudflare accounts to manage zones, configure DNS records, and link domains to your servers.
 
 ## 1. Creating a Minimum-Privilege Scoped API Token
 Do **not** use your Cloudflare Global API Key or an R2 storage token (`cfat_...`). Create a scoped User API Token with only the permissions ShellMan requires:
@@ -23,7 +23,7 @@ Do **not** use your Cloudflare Global API Key or an R2 storage token (`cfat_...`
 ## 2. Connecting to ShellMan
 1. Open the **Cloudflare Domains** app from the dock or launcher.
 2. Click **Cloudflare Settings** (or the status pill in the top header).
-3. Paste your scoped API token and click **Save & Connect**.
+3. Paste your scoped API token and optionally give it a label (e.g. `Client A`), and click **Connect Account**.
 4. ShellMan verifies the token with Cloudflare, encrypts it at rest in `instance/shellman.db` using your local per-install Fernet key (`instance/.fernet.key`), and automatically syncs existing zones.
 5. The connection is permanently stored in the local SQLite database across ShellMan restarts.
 
@@ -55,3 +55,12 @@ Do **not** use your Cloudflare Global API Key or an R2 storage token (`cfat_...`
 6. Set **Cloudflare SSL/TLS Encryption Mode** to **Full (Strict)** to enable 100% end-to-end encrypted traffic between Cloudflare edge and your origin server.
 
 Back to the [README](../README.md) · [Features](features.md#cloudflare)
+
+## 3. Multiple Cloudflare accounts
+Servers do not have to share one Cloudflare account. Open **Cloudflare Accounts** and add one token per account (each token belongs to a single account). Adding a token from an account that is already connected updates it instead of duplicating it.
+
+- Each domain remembers the account it belongs to, so DNS, SSL, cache and every other action on it uses the right token automatically.
+- **Add Domain** asks which account the new zone goes into. With one account connected it is preselected.
+- **Sync Zones** pulls zones from every connected account.
+- **Disconnect** removes one account only. Its domains stay listed but cannot be managed until the account is reconnected.
+- The Mail app's **Add to Cloudflare** tries the account that owns the zone first, then the others.

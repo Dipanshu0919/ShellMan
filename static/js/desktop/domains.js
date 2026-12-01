@@ -15,6 +15,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
 
     const domWinId = 'dom_' + Date.now();
     let cfAccount = null;
+    let cfAccounts = [];
     let domainsList = [];
     let activeZoneId = params.zoneId || null;
     let activeDetailTab = 'dns';
@@ -35,8 +36,8 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
           <!-- Top Application Toolbar -->
           <div style="display:flex; align-items:center; justify-content:space-between; padding:0.45rem 1rem; border-bottom:1px solid var(--border-subtle); background:rgba(var(--wash),0.02); flex-shrink:0; gap:0.5rem; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:0.5rem;">
-              <div id="cfStatusPill_${domWinId}" style="display:inline-flex; align-items:center; gap:0.4rem; padding:0.25rem 0.65rem; border-radius:12px; font-size:0.72rem; background:rgba(var(--wash),0.05); border:1px solid var(--border-subtle); cursor:pointer;" title="Click to view Cloudflare Settings">
-                <span class="sys-pulse-dot offline" id="cfDot_${domWinId}"></span>
+              <div id="cfStatusPill_${domWinId}" style="display:inline-flex; align-items:center; gap:0.5rem; font-size:0.78rem; font-weight:600; cursor:pointer;" title="Click to manage Cloudflare accounts">
+                <span class="status-dot disconnected" id="cfDot_${domWinId}"></span>
                 <span id="cfStatusText_${domWinId}" style="color:var(--text-muted);">Checking Cloudflare...</span>
               </div>
             </div>
@@ -48,7 +49,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               </button>
               <button class="btn btn-secondary btn-xs" id="btnCfSettings_${domWinId}" style="font-size:0.72rem; height:26px;">
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:3px;"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1z"></path></svg>
-                Cloudflare Settings
+                Cloudflare Accounts
               </button>
               <button class="btn btn-primary btn-xs" id="btnAddDomain_${domWinId}" style="font-weight:600; font-size:0.72rem; height:26px;">
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:3px;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -89,16 +90,20 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
             const resp = await fetch('/api/cloudflare/status');
             const res = await resp.json();
             if (res.success && res.is_connected) {
-              cfAccount = res.account;
-              cfDot.className = 'sys-pulse-dot online';
-              cfText.innerHTML = `<span style="color:var(--c-ok); font-weight:600;">Connected</span>: ${escapeHtml(cfAccount.account_name || 'Cloudflare Account')}`;
+              cfAccounts = res.accounts || (res.account ? [res.account] : []);
+              cfAccount = cfAccounts[0] || res.account;
+              cfDot.className = 'status-dot connected';
+              cfText.innerHTML = cfAccounts.length > 1
+                ? `<span style="color:var(--c-ok); font-weight:600;">Connected</span>: ${cfAccounts.length} Cloudflare accounts`
+                : `<span style="color:var(--c-ok); font-weight:600;">Connected</span>: ${escapeHtml(cfAccount.label || cfAccount.account_name || 'Cloudflare Account')}`;
             } else {
               cfAccount = null;
-              cfDot.className = 'sys-pulse-dot offline';
+              cfAccounts = [];
+              cfDot.className = 'status-dot disconnected';
               cfText.innerHTML = '<span style="color:var(--c-bad); font-weight:600;">Disconnected</span> (Click to Connect)';
             }
           } catch (_) {
-            cfDot.className = 'sys-pulse-dot offline';
+            cfDot.className = 'status-dot disconnected';
             cfText.textContent = 'Connection Error';
           }
         };
@@ -231,7 +236,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
             if (domainFilterStatus === 'LINKED' && !d.server_id) return false;
 
             if (q) {
-              const fullStr = `${d.name} ${d.status} ${(d.nameservers || []).join(' ')} ${d.server_name || ''} ${d.server_host || ''}`.toLowerCase();
+              const fullStr = `${d.name} ${d.status} ${(d.nameservers || []).join(' ')} ${d.server_name || ''} ${d.server_host || ''} ${d.cf_account_label || ''}`.toLowerCase();
               if (!fullStr.includes(q)) return false;
             }
             return true;
@@ -269,7 +274,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               : '<span style="color:var(--text-muted); font-size:0.7rem;">None assigned</span>';
 
             const serverHtml = d.server_id
-              ? `<div style="display:flex; align-items:center; gap:0.3rem;"><span class="sys-pulse-dot online" style="width:6px;height:6px;"></span><span style="font-weight:600; color:var(--sm-accent);">${escapeHtml(d.server_name || 'Server')}</span> <span style="font-size:0.68rem; color:var(--text-muted);">(${escapeHtml(d.server_host || '')})</span></div>`
+              ? `<div style="display:flex; align-items:center; gap:0.3rem;"><span class="status-dot connected"></span><span style="font-weight:600; color:var(--sm-accent);">${escapeHtml(d.server_name || 'Server')}</span> <span style="font-size:0.68rem; color:var(--text-muted);">(${escapeHtml(d.server_host || '')})</span></div>`
               : `<span style="color:var(--text-muted); font-size:0.7rem;">Unlinked</span>`;
 
             return `
@@ -279,6 +284,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                     ${escapeHtml(d.name)}
                   </a>
+                  ${cfAccounts.length > 1 && d.cf_account_label ? `<div style="font-size:0.66rem; color:var(--text-muted); margin:2px 0 0 1.25rem;">${escapeHtml(d.cf_account_label)}</div>` : ''}
                 </td>
                 <td>${getZoneStatusBadge(d.status)}</td>
                 <td>${nsHtml}</td>
@@ -1598,7 +1604,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
 
               <div style="padding:1.2rem; display:flex; flex-direction:column; gap:0.85rem; font-size:0.78rem;">
                 <p style="margin:0; color:var(--text-secondary); line-height:1.45;">
-                  Adding a domain creates a DNS zone inside your connected Cloudflare account.
+                  Adding a domain creates a DNS zone inside the Cloudflare account you pick.
                   <br><strong style="color:var(--text-secondary);">Note:</strong> ShellMan does not register or purchase domains. You must already own the domain at a registrar (e.g. Namecheap, GoDaddy, Squarespace).
                 </p>
 
@@ -1606,6 +1612,14 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                   <label style="display:block; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Domain Name *</label>
                   <input type="text" id="newDomNameInp_${domWinId}" class="form-control" placeholder="e.g. example.com (no http:// or /)" style="width:100%; font-size:0.82rem; padding:0.45rem 0.65rem;" autocomplete="off" spellcheck="false">
                   <span style="font-size:0.68rem; color:var(--text-muted); display:block; margin-top:3px;">Must be a registered root domain (e.g. <code>example.com</code>). Subdomains like <code>sub.example.com</code> are configured as DNS records once the domain is added.</span>
+                </div>
+
+                <div${cfAccounts.length ? '' : ' style="display:none;"'}>
+                  <label style="display:block; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Cloudflare Account *</label>
+                  <select id="newDomCfSel_${domWinId}" class="form-control" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem;">
+                    ${cfAccounts.length > 1 ? '<option value="">-- Select account --</option>' : ''}
+                    ${cfAccounts.map(a => `<option value="${a.id}">${escapeHtml(a.label || a.account_name || ('Account ' + a.id))}</option>`).join('')}
+                  </select>
                 </div>
 
                 <div>
@@ -1640,6 +1654,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
           const submitBtn = backdrop.querySelector(`#submitAddDomBtn_${domWinId}`);
           const nameInp = backdrop.querySelector(`#newDomNameInp_${domWinId}`);
           const srvSel = backdrop.querySelector(`#newDomSrvSel_${domWinId}`);
+          const cfSel = backdrop.querySelector(`#newDomCfSel_${domWinId}`);
           const errBox = backdrop.querySelector(`#addDomErr_${domWinId}`);
 
           nameInp.focus();
@@ -1652,6 +1667,11 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               errBox.textContent = 'Please enter a valid domain name.';
               return;
             }
+            if (cfAccounts.length > 1 && !cfSel.value) {
+              errBox.style.display = 'block';
+              errBox.textContent = 'Choose which Cloudflare account to add this domain to.';
+              return;
+            }
 
             submitBtn.disabled = true;
             submitBtn.innerHTML = `<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;margin-right:4px;"></span>Creating Zone...`;
@@ -1661,7 +1681,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               const resp = await fetch('/api/domains', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ domain: rawDomain, server_id: serverId })
+                body: JSON.stringify({ domain: rawDomain, server_id: serverId, cf_account_id: cfSel.value || null })
               });
               const res = await resp.json();
 
@@ -1694,24 +1714,26 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               <div style="height:42px; padding:0 1rem; border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; background:rgba(var(--wash),0.02);">
                 <div style="font-weight:700; font-size:0.88rem; color:var(--text-primary); display:flex; align-items:center; gap:0.45rem;">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                  Cloudflare API Integration Settings
+                  Cloudflare Accounts
                 </div>
                 <button type="button" class="btn btn-secondary btn-xs" id="closeCfModalBtn_${domWinId}" style="padding:0.15rem 0.45rem;">&times;</button>
               </div>
 
               <div style="padding:1.25rem; display:flex; flex-direction:column; gap:0.95rem; font-size:0.78rem;">
-                <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-system); border:1px solid var(--border-subtle); border-radius:6px; padding:0.65rem 0.85rem;">
-                  <div>
-                    <span style="font-weight:700; color:var(--text-primary);">Account Status: </span>
-                    <span id="mCfAccStatus_${domWinId}">Checking...</span>
-                  </div>
-                  ${cfAccount ? `<button type="button" class="btn btn-danger btn-xs" id="btnDisconnCf_${domWinId}">Disconnect</button>` : ''}
+                <div>
+                  <div style="font-size:0.66rem; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); margin-bottom:0.35rem;">Connected Accounts</div>
+                  <div id="mCfList_${domWinId}" style="border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-system); overflow:hidden;"></div>
                 </div>
 
+                <div style="font-size:0.66rem; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); margin-bottom:-0.45rem;">Add Account</div>
+                <div>
+                  <label style="display:block; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Label (Optional)</label>
+                  <input type="text" id="cfLabelInp_${domWinId}" class="form-control" placeholder="e.g. Personal, Client A" maxlength="64" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem;" autocomplete="off">
+                </div>
                 <div>
                   <label style="display:block; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Cloudflare API Token *</label>
-                  <input type="password" id="cfTokenInp_${domWinId}" class="form-control" placeholder="${cfAccount ? '•••••••••••••••••••• (Leave blank to keep current)' : 'Paste Cloudflare Scoped API Token'}" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem; font-family:monospace;" autocomplete="off">
-                  <span style="font-size:0.68rem; color:var(--text-muted); margin-top:2px; display:block;">Token is encrypted at rest using Fernet keys and never exposed in browser or API payloads.</span>
+                  <input type="password" id="cfTokenInp_${domWinId}" class="form-control" placeholder="Paste Cloudflare Scoped API Token" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem; font-family:monospace;" autocomplete="off">
+                  <span style="font-size:0.68rem; color:var(--text-muted); margin-top:2px; display:block;">Each token is tied to one Cloudflare account. Tokens are encrypted at rest using Fernet keys and never exposed in browser or API payloads. Adding a token from an account that is already connected updates it.</span>
                 </div>
 
                 <!-- Scoped Token Permissions Guide -->
@@ -1741,10 +1763,10 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               </div>
 
               <div style="padding:0.75rem 1rem; border-top:1px solid var(--border-subtle); background:rgba(var(--shade),0.2); display:flex; justify-content:space-between; align-items:center;">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnTestCfToken_${domWinId}">Test Token</button>
+                <span></span>
                 <div style="display:flex; gap:0.5rem;">
-                  <button type="button" class="btn btn-secondary btn-sm" id="cancelCfModalBtn_${domWinId}">Cancel</button>
-                  <button type="button" class="btn btn-primary btn-sm" id="saveCfTokenBtn_${domWinId}" style="font-weight:600;">Save &amp; Connect</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="cancelCfModalBtn_${domWinId}">Close</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="saveCfTokenBtn_${domWinId}" style="font-weight:600;">Connect Account</button>
                 </div>
               </div>
             </div>
@@ -1755,137 +1777,100 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
           backdrop.querySelector(`#closeCfModalBtn_${domWinId}`).onclick = closeM;
           backdrop.querySelector(`#cancelCfModalBtn_${domWinId}`).onclick = closeM;
 
-          const accStatEl = backdrop.querySelector(`#mCfAccStatus_${domWinId}`);
-          if (cfAccount) {
-            accStatEl.innerHTML = `<span style="color:var(--c-ok); font-weight:700;">Active</span> (${escapeHtml(cfAccount.account_name || 'Cloudflare Account')})`;
-          } else {
-            accStatEl.innerHTML = `<span style="color:var(--c-bad); font-weight:700;">Not Connected</span>`;
-          }
-
           const msgBox = backdrop.querySelector(`#cfModalMsg_${domWinId}`);
           const tokenInp = backdrop.querySelector(`#cfTokenInp_${domWinId}`);
+          const labelInp = backdrop.querySelector(`#cfLabelInp_${domWinId}`);
           const saveBtn = backdrop.querySelector(`#saveCfTokenBtn_${domWinId}`);
-          const testBtn = backdrop.querySelector(`#btnTestCfToken_${domWinId}`);
-          const disconnBtn = backdrop.querySelector(`#btnDisconnCf_${domWinId}`);
+          const listEl = backdrop.querySelector(`#mCfList_${domWinId}`);
 
-          if (disconnBtn) {
-            disconnBtn.onclick = async () => {
+          const showMsg = (ok, text) => {
+            msgBox.style.display = 'block';
+            msgBox.style.background = ok ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)';
+            msgBox.style.color = ok ? 'var(--c-ok)' : 'var(--c-bad)';
+            msgBox.textContent = text;
+          };
+
+          const renderAccounts = () => {
+            if (!cfAccounts.length) {
+              listEl.innerHTML = `<div style="padding:0.7rem 0.85rem; color:var(--text-muted);"><span style="color:var(--c-bad); font-weight:700;">Not Connected</span>: add an API token below.</div>`;
+              return;
+            }
+            listEl.innerHTML = cfAccounts.map((a, i) => `
+              <div style="display:flex; align-items:center; gap:0.6rem; padding:0.55rem 0.85rem; ${i ? 'border-top:1px solid var(--border-subtle);' : ''}">
+                <span class="status-dot connected"></span>
+                <div style="flex:1; min-width:0;">
+                  <div style="font-weight:700; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.label || a.account_name || ('Account ' + a.id))}</div>
+                  <div style="font-size:0.68rem; color:var(--text-muted); font-family:monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.account_name || '')} ${a.account_id ? '· ' + escapeHtml(a.account_id) : ''}</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-xs cf-acc-test" data-id="${a.id}">Test</button>
+                <button type="button" class="btn btn-danger btn-xs cf-acc-del" data-id="${a.id}">Disconnect</button>
+              </div>`).join('');
+          };
+          renderAccounts();
+
+          listEl.onclick = async (e) => {
+            const t = e.target.closest('button');
+            if (!t) return;
+            const id = Number(t.dataset.id);
+            const acc = cfAccounts.find(x => x.id === id);
+            if (t.classList.contains('cf-acc-test')) {
+              t.disabled = true;
+              try {
+                const resp = await fetch('/api/cloudflare/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ setting_id: id }) });
+                const res = await resp.json();
+                showMsg(!!res.success, res.success ? res.message : (res.error || 'Test failed.'));
+              } catch (err) { showMsg(false, 'Network error: ' + err); }
+              t.disabled = false;
+            } else if (t.classList.contains('cf-acc-del')) {
               const ok = await DesktopModal.confirm({
                 title: 'Disconnect Cloudflare',
-                message: 'Are you sure you want to disconnect Cloudflare?\n\nExisting zones and DNS records on Cloudflare will not be affected.',
+                message: `Disconnect ${acc ? (acc.label || acc.account_name) : 'this account'}?\n\nZones and DNS records on Cloudflare are not affected. Domains from this account stay listed but cannot be managed until you reconnect it.`,
                 confirmText: 'Disconnect'
               });
               if (!ok) return;
-
               try {
-                const resp = await fetch('/api/cloudflare/disconnect', { method: 'POST' });
+                const resp = await fetch('/api/cloudflare/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ setting_id: id }) });
                 const res = await resp.json();
                 if (res.success) {
-                  closeM();
-                  if (window.showToast) window.showToast('Cloudflare disconnected', 'info');
+                  if (window.showToast) window.showToast('Cloudflare account disconnected', 'info');
                   await fetchCfStatus();
+                  renderAccounts();
                   await fetchDomains();
                 }
-              } catch (e) {
-                DesktopModal.alert({ title: 'Disconnect Error', message: String(e), type: 'danger' });
+              } catch (err) {
+                DesktopModal.alert({ title: 'Disconnect Error', message: String(err), type: 'danger' });
               }
-            };
-          }
-
-          testBtn.onclick = async () => {
-            const raw = tokenInp.value.trim();
-            testBtn.disabled = true;
-            testBtn.innerHTML = `<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;margin-right:4px;"></span>Testing...`;
-            msgBox.style.display = 'block';
-
-            try {
-              if (raw) {
-                // Testing new token
-                const resp = await fetch('/api/cloudflare/connect', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ api_token: raw })
-                });
-                const res = await resp.json();
-                if (res.success) {
-                  msgBox.style.background = 'rgba(16,185,129,0.15)';
-                  msgBox.style.color = 'var(--c-ok)';
-                  msgBox.textContent = res.message;
-                  await fetchCfStatus();
-                  await fetchDomains();
-                } else {
-                  msgBox.style.background = 'rgba(239,68,68,0.15)';
-                  msgBox.style.color = 'var(--c-bad)';
-                  msgBox.textContent = res.error || 'Token test failed.';
-                }
-              } else {
-                // Testing existing stored token
-                const resp = await fetch('/api/cloudflare/test', { method: 'POST' });
-                const res = await resp.json();
-                if (res.success) {
-                  msgBox.style.background = 'rgba(16,185,129,0.15)';
-                  msgBox.style.color = 'var(--c-ok)';
-                  msgBox.textContent = res.message;
-                } else {
-                  msgBox.style.background = 'rgba(239,68,68,0.15)';
-                  msgBox.style.color = 'var(--c-bad)';
-                  msgBox.textContent = res.error || 'Test failed.';
-                }
-              }
-            } catch (e) {
-              msgBox.style.background = 'rgba(239,68,68,0.15)';
-              msgBox.style.color = 'var(--c-bad)';
-              msgBox.textContent = 'Network error: ' + e;
-            } finally {
-              testBtn.disabled = false;
-              testBtn.textContent = 'Test Token';
             }
           };
 
           saveBtn.onclick = async () => {
             const raw = tokenInp.value.trim();
-            if (!raw && !cfAccount) {
-              msgBox.style.display = 'block';
-              msgBox.style.background = 'rgba(239,68,68,0.15)';
-              msgBox.style.color = 'var(--c-bad)';
-              msgBox.textContent = 'Please provide a valid Cloudflare API token.';
-              return;
-            }
-
-            if (!raw && cfAccount) {
-              closeM();
-              return;
-            }
+            if (!raw) { showMsg(false, 'Please provide a valid Cloudflare API token.'); return; }
 
             saveBtn.disabled = true;
-            saveBtn.innerHTML = `<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;margin-right:4px;"></span>Saving...`;
-
+            saveBtn.innerHTML = `<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;margin-right:4px;"></span>Connecting...`;
             try {
               const resp = await fetch('/api/cloudflare/connect', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ api_token: raw })
+                body: JSON.stringify({ api_token: raw, label: labelInp.value.trim() })
               });
               const res = await resp.json();
               if (res.success) {
-                closeM();
-                if (window.showToast) window.showToast('Cloudflare connected successfully!', 'success');
+                tokenInp.value = ''; labelInp.value = '';
+                showMsg(true, res.message);
+                if (window.showToast) window.showToast('Cloudflare account connected', 'success');
                 await fetchCfStatus();
+                renderAccounts();
                 await fetchDomains();
               } else {
-                msgBox.style.display = 'block';
-                msgBox.style.background = 'rgba(239,68,68,0.15)';
-                msgBox.style.color = 'var(--c-bad)';
-                msgBox.textContent = res.error || 'Failed to connect token.';
+                showMsg(false, res.error || 'Failed to connect token.');
               }
             } catch (e) {
-              msgBox.style.display = 'block';
-              msgBox.style.background = 'rgba(239,68,68,0.15)';
-              msgBox.style.color = 'var(--c-bad)';
-              msgBox.textContent = 'Network error: ' + e;
+              showMsg(false, 'Network error: ' + e);
             } finally {
               saveBtn.disabled = false;
-              saveBtn.textContent = 'Save & Connect';
+              saveBtn.textContent = 'Connect Account';
             }
           };
         };
@@ -2061,6 +2046,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
         btnSync.onclick = async () => {
           btnSync.disabled = true;
           btnSync.innerHTML = `<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;margin-right:3px;"></span>Syncing...`;
+          try { await fetch('/api/cloudflare/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (_) {}
           await fetchDomains();
           btnSync.disabled = false;
           btnSync.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>Sync Zones`;

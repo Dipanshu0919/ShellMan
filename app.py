@@ -98,6 +98,7 @@ def create_app(config_class=Config):
     from routes.alerts import alerts_bp
     from routes.users import users_bp
     from routes.history import history_bp
+    from routes.mail import mail_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(dashboard_bp)
@@ -128,6 +129,7 @@ def create_app(config_class=Config):
     app.register_blueprint(alerts_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(history_bp)
+    app.register_blueprint(mail_bp)
 
     # Register terminal websocket handler
     register_terminal_sock(sock)
@@ -180,6 +182,10 @@ def create_app(config_class=Config):
                 db.add_column_if_missing('users', 'totp_enabled', 'BOOLEAN DEFAULT 0 NOT NULL')
                 db.add_column_if_missing('users', 'backup_codes', 'TEXT')
                 db.add_column_if_missing('users', 'session_version', 'INTEGER DEFAULT 1 NOT NULL')
+            if db.columns_of('cloudflare_settings'):
+                db.add_column_if_missing('cloudflare_settings', 'label', 'VARCHAR(64)')
+            if db.columns_of('domains'):
+                db.add_column_if_missing('domains', 'cf_account_id', 'INTEGER')
         except Exception:
             # FIX: don't swallow schema errors silently — log so startup failures are visible
             logger.exception("Schema auto-migration failed (non-fatal, continuing startup)")

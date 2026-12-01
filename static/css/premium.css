@@ -2202,7 +2202,7 @@ input[type="file"]::file-selector-button:hover { background: var(--sm-hover); }
 
 /* Dropdown list shared by every <select> (same look as the repository picker) */
 .sm-sel-list {
-  position: fixed; z-index: 100000; overflow-y: auto; scrollbar-width: none; padding: 4px;
+  position: fixed; z-index: 100100; overflow-y: auto; scrollbar-width: none; padding: 4px;
   background: var(--sm-surface); border: 1px solid var(--sm-line-strong); border-radius: var(--sm-r-sm);
   box-shadow: var(--sm-shadow-pop); animation: smSelIn .12s ease-out;
 }

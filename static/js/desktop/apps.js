@@ -332,6 +332,9 @@ class DesktopAppsController {
       case 'database':
       case 'db':
         return this.launchDatabase(params);
+      case 'mail':
+      case 'email':
+        return this.launchMail(params);
       case 'firewall':
       case 'ufw':
         return this.launchFirewall(params);

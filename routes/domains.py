@@ -24,15 +24,59 @@ from services.nginx_service import NginxService
 domains_bp = Blueprint('domains', __name__)
 
 
-def get_cloudflare_service() -> CloudflareService:
-    """Helper to retrieve CloudflareService instance using stored operator token."""
-    setting = CloudflareSetting.query.first()
-    if not setting or not setting.is_connected or not setting.get_token():
-        raise CloudflareAPIError(
-            "Cloudflare is not connected. Please connect your Cloudflare API token in Settings or the Domains app.",
-            status_code=400
-        )
+def _connected_settings():
+    return [x for x in CloudflareSetting.query.order_by(CloudflareSetting.id.asc()).all()
+            if x.is_connected and x.get_token()]
+
+
+def get_cloudflare_service(zone_id=None, account_id=None) -> CloudflareService:
+    """CloudflareService for one stored account.
+
+    account_id (CloudflareSetting.id) wins; else the account that owns zone_id's domain;
+    else the first connected account (legacy rows with no owner)."""
+    setting = None
+    if account_id:
+        setting = CloudflareSetting.query.get(int(account_id))
+        if not setting or not setting.is_connected or not setting.get_token():
+            raise CloudflareAPIError("That Cloudflare account is not connected. Reconnect it in Cloudflare Settings.", status_code=400)
+    elif zone_id:
+        dom = Domain.query.filter_by(zone_id=zone_id).first()
+        if dom and dom.cf_account_id:
+            setting = CloudflareSetting.query.get(dom.cf_account_id)
+            if not setting or not setting.is_connected or not setting.get_token():
+                label = (setting.label or setting.account_name) if setting else 'its'
+                raise CloudflareAPIError(
+                    f"The Cloudflare account for {dom.name} ({label}) is disconnected. Reconnect it in Cloudflare Settings.",
+                    status_code=400)
+    if setting is None:
+        conn = _connected_settings()
+        if not conn:
+            raise CloudflareAPIError(
+                "Cloudflare is not connected. Please connect your Cloudflare API token in Settings or the Domains app.",
+                status_code=400
+            )
+        setting = conn[0]
     return CloudflareService(setting.get_token())
+
+
+def _sync_zones(cf, setting):
+    """Pull every zone of one account into Domain, tagged with that account."""
+    zones = cf.list_zones(per_page=50)
+    for z in zones:
+        z_id = z.get('id')
+        z_name = normalize_domain(z.get('name'))
+        dom = Domain.query.filter_by(zone_id=z_id).first()
+        if not dom:
+            dom = Domain(zone_id=z_id, name=z_name)
+            db.session.add(dom)
+        dom.name = z_name
+        dom.cf_account_id = setting.id
+        dom.status = z.get('status', 'unknown')
+        dom.set_nameservers(z.get('name_servers', []))
+        dom.set_original_nameservers(z.get('original_name_servers', []))
+        dom.last_sync_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return len(zones)
 
 
 # Desktop launcher route
@@ -50,17 +94,13 @@ def index():
 @domains_bp.route('/api/cloudflare/status', methods=['GET'])
 @login_required
 def get_cf_status():
-    setting = CloudflareSetting.query.first()
-    if not setting or not setting.is_connected:
-        return jsonify({
-            'success': True,
-            'is_connected': False,
-            'account': None
-        })
+    accounts = [x.to_dict() for x in CloudflareSetting.query.order_by(CloudflareSetting.id.asc()).all()
+                if x.is_connected and x.encrypted_token]
     return jsonify({
         'success': True,
-        'is_connected': True,
-        'account': setting.to_dict()
+        'is_connected': bool(accounts),
+        'account': accounts[0] if accounts else None,
+        'accounts': accounts
     })
 
 
@@ -69,6 +109,8 @@ def get_cf_status():
 def connect_cf():
     data = request.json or {}
     api_token = (data.get('api_token') or '').strip()
+    label = (data.get('label') or '').strip()[:64]
+    setting_id = data.get('setting_id')
 
     if not api_token:
         return jsonify({'success': False, 'error': 'Cloudflare API Token is required.'}), 400
@@ -77,50 +119,40 @@ def connect_cf():
         cf = CloudflareService(api_token)
         verify_data = cf.verify_token()
 
-        setting = CloudflareSetting.query.first()
-        if not setting:
-            setting = CloudflareSetting(id=1)
-            db.session.add(setting)
-
-        setting.set_token(api_token)
         acc_id = (data.get('account_id') or '').strip() or verify_data.get('account_id')
         if not acc_id:
             try:
-                zones = cf.list_zones(per_page=5)
-                for z in zones:
+                for z in cf.list_zones(per_page=5):
                     if z.get('account', {}).get('id'):
                         acc_id = z['account']['id']
                         break
             except Exception:
                 pass
+
+        setting = None
+        if setting_id:
+            setting = CloudflareSetting.query.get(int(setting_id))
+        if not setting and acc_id:
+            setting = CloudflareSetting.query.filter_by(account_id=acc_id).first()   # same account again: update, not duplicate
+        if not setting:
+            setting = CloudflareSetting()
+            db.session.add(setting)
+
+        setting.set_token(api_token)
         setting.account_id = acc_id
         setting.account_name = verify_data.get('account_name')
+        if label:
+            setting.label = label
+        elif not setting.label:
+            setting.label = setting.account_name or None
         setting.is_connected = True
         setting.last_verified_at = datetime.now(timezone.utc)
         db.session.commit()
 
-        # Initial sync of zones from Cloudflare account
         try:
-            zones = cf.list_zones(per_page=50)
-            for z in zones:
-                z_id = z.get('id')
-                z_name = normalize_domain(z.get('name'))
-                z_status = z.get('status', 'unknown')
-                z_ns = z.get('name_servers', [])
-                z_orig_ns = z.get('original_name_servers', [])
-
-                dom = Domain.query.filter_by(zone_id=z_id).first()
-                if not dom:
-                    dom = Domain(zone_id=z_id, name=z_name)
-                    db.session.add(dom)
-                dom.name = z_name
-                dom.status = z_status
-                dom.set_nameservers(z_ns)
-                dom.set_original_nameservers(z_orig_ns)
-                dom.last_sync_at = datetime.now(timezone.utc)
-            db.session.commit()
+            _sync_zones(cf, setting)
         except Exception:
-            pass
+            db.session.rollback()
 
         return jsonify({
             'success': True,
@@ -136,23 +168,47 @@ def connect_cf():
 @domains_bp.route('/api/cloudflare/disconnect', methods=['POST'])
 @login_required
 def disconnect_cf():
-    setting = CloudflareSetting.query.first()
-    if setting:
-        setting.set_token('')
-        setting.is_connected = False
-        db.session.commit()
+    data = request.json or {}
+    sid = data.get('setting_id')
+    q = CloudflareSetting.query
+    targets = [q.get(int(sid))] if sid else q.all()
+    for setting in targets:
+        if setting:
+            setting.set_token('')
+            setting.is_connected = False
+    db.session.commit()
 
     return jsonify({
         'success': True,
-        'message': "Cloudflare disconnected successfully. Your existing remote zones and DNS records were preserved."
+        'message': "Cloudflare account disconnected. Your existing remote zones and DNS records were preserved."
     })
+
+
+@domains_bp.route('/api/cloudflare/sync', methods=['POST'])
+@login_required
+def sync_cf_accounts():
+    """Re-pull zones for every connected account (or one, with setting_id)."""
+    sid = (request.json or {}).get('setting_id')
+    done, errors = 0, []
+    for st in _connected_settings():
+        if sid and st.id != int(sid):
+            continue
+        try:
+            done += _sync_zones(CloudflareService(st.get_token()), st)
+        except CloudflareAPIError as e:
+            db.session.rollback()
+            errors.append(f"{st.label or st.account_name}: {e.message}")
+        except Exception as e:
+            db.session.rollback()
+            errors.append(f"{st.label or st.account_name}: {e}")
+    return jsonify({'success': not errors or done > 0, 'zones': done, 'errors': errors})
 
 
 @domains_bp.route('/api/cloudflare/test', methods=['POST'])
 @login_required
 def test_cf():
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(account_id=(request.json or {}).get('setting_id'))
         data = cf.verify_token()
         return jsonify({
             'success': True,
@@ -173,13 +229,18 @@ def test_cf():
 @login_required
 def list_domains():
     domains = Domain.query.order_by(Domain.name.asc()).all()
-    setting = CloudflareSetting.query.first()
-    is_connected = bool(setting and setting.is_connected)
+    is_connected = bool(_connected_settings())
+    labels = {x.id: (x.label or x.account_name or f'Account {x.id}') for x in CloudflareSetting.query.all()}
+    out = []
+    for d in domains:
+        row = d.to_dict()
+        row['cf_account_label'] = labels.get(d.cf_account_id)
+        out.append(row)
 
     return jsonify({
         'success': True,
         'is_connected': is_connected,
-        'domains': [d.to_dict() for d in domains]
+        'domains': out
     })
 
 
@@ -195,8 +256,14 @@ def add_domain():
         return jsonify({'success': False, 'error': f"'{raw_domain}' is not a valid domain name."}), 400
 
     try:
-        cf = get_cloudflare_service()
-        setting = CloudflareSetting.query.first()
+        cf_id = data.get('cf_account_id')
+        if not cf_id:
+            conn = _connected_settings()
+            if len(conn) > 1:
+                return jsonify({'success': False, 'error': 'Choose which Cloudflare account to add this domain to.'}), 400
+            cf_id = conn[0].id if conn else None
+        cf = get_cloudflare_service(account_id=cf_id)
+        setting = CloudflareSetting.query.get(int(cf_id))
         acc_id = setting.account_id if setting and setting.account_id else None
         zone = cf.create_zone(norm_name, account_id=acc_id)
 
@@ -212,6 +279,7 @@ def add_domain():
 
         dom.zone_id = z_id
         dom.name = norm_name
+        dom.cf_account_id = setting.id
         dom.status = z_status
         dom.set_nameservers(z_ns)
         dom.set_original_nameservers(z_orig_ns)
@@ -248,7 +316,7 @@ def get_domain(zone_id):
 
     # Optional live refresh of zone details from Cloudflare
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         z_info = cf.get_zone(zone_id)
         dom.status = z_info.get('status', dom.status)
         dom.set_nameservers(z_info.get('name_servers', dom.get_nameservers()))
@@ -270,7 +338,7 @@ def get_domain(zone_id):
 def sync_domain(zone_id):
     dom = Domain.query.filter_by(zone_id=zone_id).first_or_404()
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         z_info = cf.get_zone(zone_id)
         dom.status = z_info.get('status', dom.status)
         dom.set_nameservers(z_info.get('name_servers', dom.get_nameservers()))
@@ -296,7 +364,7 @@ def sync_domain(zone_id):
 def check_domain_activation(zone_id):
     dom = Domain.query.filter_by(zone_id=zone_id).first_or_404()
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         cf.check_activation(zone_id)
         z_info = cf.get_zone(zone_id)
         dom.status = z_info.get('status', dom.status)
@@ -356,7 +424,7 @@ def delete_domain(zone_id):
     name = dom.name
     try:
         if delete_from_cf:
-            cf = get_cloudflare_service()
+            cf = get_cloudflare_service(zone_id)
             cf._request('DELETE', f"/zones/{zone_id}")
 
         db.session.delete(dom)
@@ -382,7 +450,7 @@ def list_dns_records(zone_id):
     rtype = request.args.get('type')
     name = request.args.get('name')
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         records = cf.list_dns_records(zone_id, record_type=rtype, name=name)
         return jsonify({
             'success': True,
@@ -400,7 +468,7 @@ def list_dns_records(zone_id):
 def create_dns_record(zone_id):
     data = request.json or {}
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         record = cf.create_dns_record(zone_id, data)
         return jsonify({
             'success': True,
@@ -418,7 +486,7 @@ def create_dns_record(zone_id):
 def update_dns_record(zone_id, record_id):
     data = request.json or {}
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         record = cf.update_dns_record(zone_id, record_id, data)
         return jsonify({
             'success': True,
@@ -435,7 +503,7 @@ def update_dns_record(zone_id, record_id):
 @login_required
 def delete_dns_record(zone_id, record_id):
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         cf.delete_dns_record(zone_id, record_id)
         return jsonify({
             'success': True,
@@ -490,7 +558,7 @@ def connect_server(zone_id):
         record_name = f"{clean_sub}.{dom.name}"
 
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         existing_records = cf.list_dns_records(zone_id, record_type='A', name=record_name)
 
         if existing_records and not overwrite_conflict:
@@ -623,7 +691,7 @@ def purge_cache(zone_id):
     files = [f.strip() for f in raw_files if isinstance(f, str) and f.strip()] if not purge_all else None
 
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         res = cf.purge_cache(zone_id, purge_everything=purge_all, files=files)
         msg = "Purged entire Cloudflare edge cache successfully." if purge_all else f"Purged {len(files)} asset URL(s) from edge cache."
         return jsonify({'success': True, 'message': msg, 'result': res})
@@ -637,7 +705,7 @@ def purge_cache(zone_id):
 @login_required
 def dev_mode(zone_id):
     dom = Domain.query.filter_by(zone_id=zone_id).first_or_404()
-    cf = get_cloudflare_service()
+    cf = get_cloudflare_service(zone_id)
 
     if request.method == 'GET':
         data = cf.get_development_mode(zone_id)
@@ -663,7 +731,7 @@ def dev_mode(zone_id):
 @login_required
 def security_level(zone_id):
     dom = Domain.query.filter_by(zone_id=zone_id).first_or_404()
-    cf = get_cloudflare_service()
+    cf = get_cloudflare_service(zone_id)
 
     if request.method == 'GET':
         data = cf.get_security_level(zone_id)
@@ -693,7 +761,7 @@ def set_ssl_mode(zone_id):
     mode = (data.get('ssl_mode') or '').strip().lower()
 
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         res = cf.set_zone_ssl_setting(zone_id, mode)
         dom.ssl_mode = mode
         db.session.commit()
@@ -712,7 +780,7 @@ def set_ssl_mode(zone_id):
 @login_required
 def domain_analytics(zone_id):
     dom = Domain.query.filter_by(zone_id=zone_id).first_or_404()
-    cf = get_cloudflare_service()
+    cf = get_cloudflare_service(zone_id)
     analytics = cf.get_zone_analytics(zone_id)
     return jsonify({
         'success': True,
@@ -726,7 +794,7 @@ def domain_analytics(zone_id):
 def export_bind(zone_id):
     dom = Domain.query.filter_by(zone_id=zone_id).first_or_404()
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         bind_content = cf.export_bind_zone(zone_id)
         filename = f"{dom.name}_bind_zone.txt"
         return Response(
@@ -749,7 +817,7 @@ def generate_origin_cert(zone_id):
     validity_days = int(data.get('validity_days', 5475))  # Default 15 years
 
     try:
-        cf = get_cloudflare_service()
+        cf = get_cloudflare_service(zone_id)
         cert_data = cf.create_origin_ca_certificate(hostnames, validity_days=validity_days)
         return jsonify({
             'success': True,

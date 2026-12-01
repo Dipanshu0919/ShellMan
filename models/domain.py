@@ -12,6 +12,7 @@ class CloudflareSetting(db.Model):
     encrypted_token = db.Column(db.Text, nullable=True)
     account_id = db.Column(db.String(64), nullable=True)
     account_name = db.Column(db.String(128), nullable=True)
+    label = db.Column(db.String(64), nullable=True)
     is_connected = db.Column(db.Boolean, default=False, nullable=False)
     last_verified_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -48,6 +49,8 @@ class CloudflareSetting(db.Model):
     def to_dict(self):
         """Never expose token or encrypted_token in API responses or diagnostics."""
         return {
+            'id': self.id,
+            'label': self.label or self.account_name or f'Account {self.id}',
             'is_connected': bool(self.is_connected and self.encrypted_token),
             'account_id': self.account_id or '',
             'account_name': self.account_name or '',
@@ -67,6 +70,7 @@ class Domain(db.Model):
     dnssec_status = db.Column(db.String(32), default='unknown')
     ssl_mode = db.Column(db.String(32), default='unknown')
     server_id = db.Column(db.Integer, db.ForeignKey('servers.id', ondelete='SET NULL'), nullable=True)
+    cf_account_id = db.Column(db.Integer, nullable=True)
     last_sync_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
@@ -102,6 +106,7 @@ class Domain(db.Model):
             'dnssec_status': self.dnssec_status or 'unknown',
             'ssl_mode': self.ssl_mode or 'unknown',
             'server_id': self.server_id,
+            'cf_account_id': self.cf_account_id,
             'server_name': self.server.name if self.server else None,
             'server_host': self.server.host if self.server else None,
             'last_sync_at': self.last_sync_at.isoformat() if self.last_sync_at else None,

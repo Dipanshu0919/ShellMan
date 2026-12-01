@@ -82,6 +82,17 @@ window.SHELLMAN_APPS = [
     defaultDesktop: true
   },
   {
+    id: 'mail',
+    title: 'Mail Server & Webmail',
+    shortTitle: 'Mail',
+    desc: 'Run your own email: Postfix, Dovecot, DKIM, mailboxes and web mail',
+    category: 'network',
+    gradient: 'linear-gradient(135deg, #0ea5e9, #2563eb)',
+    icon: '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" fill="rgba(255,255,255,0.15)" stroke="#ffffff" stroke-width="1.8"/><path d="M3 7l9 6 9-6" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    defaultDock: false,
+    defaultDesktop: true
+  },
+  {
     id: 'firewall',
     title: 'Firewall & Shield (UFW)',
     shortTitle: 'Firewall',
