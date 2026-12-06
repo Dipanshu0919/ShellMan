@@ -351,6 +351,21 @@ def web_attachment(server_id):
     except MailError as e:
         return jsonify({'success': False, 'error': str(e)}), 400
     safe = name.replace('"', '').replace('\r', '').replace('\n', '')
+    if request.args.get('inline') == '1':
+        import mimetypes
+        ct = (ctype or '').lower()
+        if ct in ('application/octet-stream', ''):
+            ct = (mimetypes.guess_type(safe)[0] or '').lower()
+        hdr = {'Content-Disposition': f'inline; filename="{safe}"', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=300'}
+        if ct in ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/svg+xml'):
+            hdr['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+            return Response(data, mimetype=ct, headers=hdr)
+        if ct == 'application/pdf':
+            return Response(data, mimetype=ct, headers=hdr)
+        if ct.startswith('text/') or ct in ('application/json', 'application/xml', 'application/x-yaml'):
+            hdr['Content-Security-Policy'] = "sandbox; default-src 'none'"
+            return Response(data[:2 * 1024 * 1024], mimetype='text/plain', headers=hdr)
+        return jsonify({'success': False, 'error': 'This file type has no preview. Download it instead.'}), 415
     return Response(data, mimetype='application/octet-stream',
                     headers={'Content-Disposition': f'attachment; filename="{safe}"', 'X-Content-Type-Options': 'nosniff'})
 

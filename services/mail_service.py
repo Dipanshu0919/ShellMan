@@ -1181,9 +1181,10 @@ fi
             start = max(0, int(page)) * per_page
             sel = uids[start:start + per_page]
             msgs = []
+            hints = {}
             if sel:
                 typ, data = M.uid('FETCH', b','.join(sel).decode(),
-                                  '(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])')
+                                  '(UID FLAGS RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])')
                 for item in data:
                     if not isinstance(item, tuple):
                         continue
@@ -1197,7 +1198,11 @@ fi
                         dt = email.utils.parsedate_to_datetime(hdr.get('Date')).timestamp()
                     except Exception:
                         dt = 0
+                    low = meta.lower()
+                    has_att = '"attachment"' in low or bool(re.search(r'\("name" "', low)) or '"filename" "' in low
+                    hints[int(uid.group(1)) if uid else 0] = (str(hdr.get('Content-Type') or ''), str(hdr.get('Content-Transfer-Encoding') or ''))
                     msgs.append({
+                        'has_att': has_att,
                         'uid': int(uid.group(1)) if uid else 0,
                         'from': self._dec(hdr.get('From')), 'to': self._dec(hdr.get('To')),
                         'subject': self._dec(hdr.get('Subject')) or '(no subject)',
@@ -1205,9 +1210,74 @@ fi
                         'seen': '\\Seen' in flags, 'starred': '\\Flagged' in flags,
                     })
                 msgs.sort(key=lambda m: m['uid'], reverse=True)
+                try:
+                    snips = self._snippets(M, [m['uid'] for m in msgs], hints)
+                    for m in msgs:
+                        m['snippet'] = snips.get(m['uid'], '')
+                except Exception:
+                    logger.debug('snippet fetch failed', exc_info=True)
             return {'messages': msgs, 'total': total, 'page': int(page), 'per_page': per_page}
         finally:
             _close(M)
+
+    def _snippet_text(self, raw, ctype, cte):
+        """One short readable line from the first bytes of a message body. Best effort."""
+        import quopri
+        txt = raw.decode('utf-8', 'replace')
+        ct = (ctype or '').lower()
+        enc = (cte or '').strip().lower()
+        m = re.search(r'boundary="?([^";\s]+)"?', ctype or '', re.I)
+        if 'multipart' in ct and m:
+            b = m.group(1)
+            for chunk in txt.split('--' + b):
+                head, _, rest = chunk.lstrip('\r\n').partition('\r\n\r\n') if '\r\n\r\n' in chunk else chunk.lstrip('\r\n').partition('\n\n')
+                hl = head.lower()
+                if 'multipart/' in hl and 'boundary' in hl:
+                    inner = self._snippet_text(rest.encode('utf-8', 'replace'), head, '')
+                    if inner:
+                        return inner
+                    continue
+                if 'text/plain' in hl or ('text/html' in hl and 'text/plain' not in txt.lower()):
+                    enc = re.search(r'content-transfer-encoding:\s*(\S+)', hl)
+                    enc = enc.group(1) if enc else ''
+                    txt = rest
+                    ct = 'text/html' if 'text/html' in hl else 'text/plain'
+                    break
+            else:
+                return ''
+        try:
+            if enc == 'quoted-printable':
+                txt = quopri.decodestring(txt.encode('utf-8', 'replace')).decode('utf-8', 'replace')
+            elif enc == 'base64':
+                txt = base64.b64decode(re.sub(r'[^A-Za-z0-9+/=]', '', txt)[: len(re.sub(r'[^A-Za-z0-9+/=]', '', txt)) // 4 * 4]).decode('utf-8', 'replace')
+        except Exception:
+            return ''
+        if 'html' in ct or re.search(r'<(html|body|div|p|br|table)\b', txt, re.I):
+            txt = re.sub(r'(?is)<(style|script|head)\b.*?</\1>', ' ', txt)
+            txt = re.sub(r'(?s)<[^>]*>', ' ', txt)
+            import html as _h
+            txt = _h.unescape(txt)
+        txt = re.sub(r'^>.*$', ' ', txt, flags=re.M)
+        txt = re.sub(r'\s+', ' ', txt).strip()
+        return txt[:140]
+
+    def _snippets(self, M, uids, hints):
+        out = {}
+        if not uids:
+            return out
+        typ, data = M.uid('FETCH', ','.join(str(u) for u in uids), '(UID BODY.PEEK[TEXT]<0.1500>)')
+        if typ != 'OK':
+            return out
+        for item in data:
+            if not isinstance(item, tuple):
+                continue
+            uid = re.search(r'UID (\d+)', item[0].decode('utf-8', 'replace'))
+            if not uid:
+                continue
+            u = int(uid.group(1))
+            ct, cte = hints.get(u, ('', ''))
+            out[u] = self._snippet_text(item[1], ct, cte)
+        return out
 
     def _fetch_raw(self, M, mailbox, uid, readonly=True):
         typ, _ = M.select(self._q(mailbox), readonly=readonly)

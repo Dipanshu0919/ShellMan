@@ -152,7 +152,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
     tick();
   }
 
-  const TABS = [['mail', 'Mail'], ['domains', 'Domains'], ['mailboxes', 'Mailboxes'], ['sending', 'Sending'], ['queue', 'Queue & Logs'], ['health', 'Health']];
+  const TABS = [['mail', 'Mail'], ['domains', 'Domains'], ['mailboxes', 'Mailboxes'], ['sending', 'Sending'], ['code', 'Send from code'], ['queue', 'Queue & Logs'], ['health', 'Health']];
   function renderShell() {
     const st = S.st;
     const down = [['SMTP', st.run_postfix], ['IMAP', st.run_dovecot], ['DKIM', st.run_opendkim]].filter((x) => !x[1]).map((x) => x[0]);
@@ -186,10 +186,49 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       load();
     };
     const body = root.querySelector('#mBody');
-    ({ mail: tabMail, domains: tabDomains, mailboxes: tabMailboxes, sending: tabSending, queue: tabQueue, health: tabHealth })[S.tab](body);
+    ({ mail: tabMail, domains: tabDomains, mailboxes: tabMailboxes, sending: tabSending, code: tabCode, queue: tabQueue, health: tabHealth })[S.tab](body);
   }
 
   // ---------------------------------------------------------------- web mail
+  // ---------------------------------------------------------------- mail
+  const btnS = (id, label, cls = 'btn-secondary') => `<button class="btn ${cls} btn-sm" id="${id}">${label}</button>`;
+  const inpM = 'class="form-control" style="font-size:.8rem;padding:.4rem .6rem;"';
+  const ic = (d, sz = 14, fill) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">${d}</svg>`;
+  const IC = {
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    sent: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+    drafts: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+    junk: '<polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><path d="M12 8v4M12 16h.01"/>',
+    trash: '<path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+    folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    clip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+    star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>',
+    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+    x: '<path d="M18 6L6 18M6 6l12 12"/>',
+    down: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
+    left: '<path d="M15 18l-6-6 6-6"/>',
+    right: '<path d="M9 18l6-6-6-6"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  };
+  const fIcon = (n) => { const k = n.toLowerCase(); return IC[k] ? k : (k.includes('sent') ? 'sent' : k.includes('draft') ? 'drafts' : k.includes('spam') ? 'junk' : 'folder'); };
+  const emailOf = (a) => { const m = /<([^>]+)>/.exec(a || ''); return m ? m[1] : (a || ''); };
+  const initial = (a) => ((nameOf(a) || '?').trim().charAt(0) || '?').toUpperCase();
+  const avatar = (a, sz) => `<div style="width:${sz}px;height:${sz}px;border-radius:50%;background:rgba(var(--wash),0.12);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${Math.round(sz * 0.42)}px;flex-shrink:0;color:var(--text-primary);">${esc(initial(a))}</div>`;
+  const fullDate = (s) => { const d = new Date(s); return isNaN(d) ? (s || '') : d.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+  const attUrl = (m, a, inline) => `${base}/web/attachment?account=${encodeURIComponent(S.account)}&mailbox=${encodeURIComponent(S.folder)}&uid=${m.uid}&idx=${a.idx}${inline ? '&inline=1' : ''}`;
+  const extOf = (n) => { const p = String(n).split('.'); return p.length > 1 ? p.pop().slice(0, 4).toUpperCase() : 'FILE'; };
+  const attKind = (a) => {
+    const t = (a.type || '').toLowerCase(), e = extOf(a.name).toLowerCase();
+    if (/^image\/(png|jpe?g|gif|webp|bmp|svg\+xml)$/.test(t) || (t === 'application/octet-stream' && ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(e))) return 'image';
+    if (t === 'application/pdf' || e === 'pdf') return 'pdf';
+    if (t.startsWith('text/') || ['application/json', 'application/xml'].includes(t) || ['txt', 'csv', 'md', 'log', 'json', 'xml', 'yml', 'yaml', 'ini', 'conf'].includes(e)) return 'text';
+    return '';
+  };
+
   function tabMail(body) {
     if (!S.st.mailboxes.length) {
       body.innerHTML = '<div style="margin:auto;text-align:center;font-size:.8rem;color:var(--text-secondary);padding:2rem;">No mailbox yet. Add a domain, then add a mailbox.<br><br><button class="btn btn-primary btn-xs" id="mGoDom">Add a domain</button></div>';
@@ -197,20 +236,25 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       return;
     }
     body.innerHTML = `
-      <div style="width:190px;border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;flex-shrink:0;">
-        <div style="padding:.5rem;display:flex;flex-direction:column;gap:.4rem;">
-          <select id="mAcct" ${inp}>${S.st.mailboxes.map((m) => `<option ${m === S.account ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
-          <button class="btn btn-primary btn-xs" id="mCompose">Compose</button>
+      <style>
+        .mrow:hover{background:rgba(var(--wash),0.06)}
+        .mfold:hover{background:rgba(var(--wash),0.06)}
+        .matt{border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;width:200px;flex-shrink:0;background:rgba(var(--shade),0.2);}
+      </style>
+      <div style="width:220px;border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;flex-shrink:0;">
+        <div style="padding:.6rem;display:flex;flex-direction:column;gap:.5rem;">
+          <select id="mAcct" ${inpM}>${S.st.mailboxes.map((m) => `<option ${m === S.account ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+          <button class="btn btn-primary btn-sm" id="mCompose" style="display:flex;align-items:center;justify-content:center;gap:.4rem;font-size:.8rem;">${ic(IC.pen)} Compose</button>
         </div>
-        <div id="mFolders" style="flex:1;overflow:auto;padding:0 .3rem .5rem;"></div>
+        <div id="mFolders" style="flex:1;overflow:auto;padding:0 .4rem .5rem;"></div>
       </div>
-      <div style="width:340px;border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;flex-shrink:0;">
-        <div style="padding:.4rem;display:flex;gap:.3rem;border-bottom:1px solid var(--border-subtle);">
-          <input id="mSearch" ${inp} placeholder="Search mail" value="${esc(S.q)}">
-          <button class="btn btn-secondary btn-xs" id="mRefresh" title="Refresh">&#8635;</button>
+      <div style="width:400px;border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;flex-shrink:0;">
+        <div style="padding:.5rem;display:flex;gap:.3rem;border-bottom:1px solid var(--border-subtle);align-items:center;">
+          <div style="position:relative;flex:1;"><span style="position:absolute;left:.55rem;top:50%;transform:translateY(-50%);color:var(--text-muted);display:flex;pointer-events:none;">${ic(IC.search, 13)}</span><input id="mSearch" ${inpM.replace('padding:.4rem .6rem', 'padding:.4rem .6rem .4rem 1.9rem')} placeholder="Search mail" value="${esc(S.q)}"></div>
+          <button class="btn btn-secondary btn-sm" id="mRefresh" title="Refresh">&#8635;</button>
         </div>
         <div id="mList" style="flex:1;overflow:auto;"></div>
-        <div id="mPager" style="padding:.3rem .5rem;border-top:1px solid var(--border-subtle);font-size:.7rem;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;"></div>
+        <div id="mPager" style="padding:.35rem .6rem;border-top:1px solid var(--border-subtle);font-size:.72rem;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;"></div>
       </div>
       <div id="mReader" style="flex:1;min-width:0;display:flex;flex-direction:column;"></div>`;
     body.querySelector('#mAcct').onchange = (e) => { S.account = e.target.value; S.folder = 'INBOX'; S.page = 0; S.cur = null; S.sel = null; loadFolders(); loadList(); drawReader(); };
@@ -225,10 +269,10 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
   async function loadFolders() {
     const el = root.querySelector('#mFolders'); if (!el) return;
     const r = await api('/web/folders', { account: S.account });
-    if (!r.success) { el.innerHTML = `<div style="padding:.5rem;font-size:.72rem;color:var(--sm-signal);">${esc(r.error)}</div>`; return; }
+    if (!r.success) { el.innerHTML = `<div style="padding:.5rem;font-size:.75rem;color:var(--sm-signal);">${esc(r.error)}</div>`; return; }
     S.folders = r.folders;
-    el.innerHTML = r.folders.map((f) => `<div data-f="${esc(f.name)}" style="padding:.35rem .5rem;border-radius:6px;font-size:.78rem;cursor:pointer;display:flex;justify-content:space-between;${f.name === S.folder ? 'background:rgba(var(--wash),0.1);font-weight:600;' : ''}"><span>${esc(f.name)}</span>${f.unseen ? `<span style="color:var(--text-muted);">${f.unseen}</span>` : ''}</div>`).join('') +
-      (['trash', 'junk'].includes(S.folder.toLowerCase()) ? '<div style="padding:.5rem;"><button class="btn btn-secondary btn-xs" id="mEmpty" style="font-size:.7rem;">Empty ' + esc(S.folder) + '</button></div>' : '');
+    el.innerHTML = r.folders.map((f) => `<div class="mfold" data-f="${esc(f.name)}" style="padding:.42rem .55rem;border-radius:6px;font-size:.8rem;cursor:pointer;display:flex;align-items:center;gap:.55rem;margin-bottom:1px;${f.name === S.folder ? 'background:rgba(var(--wash),0.12);font-weight:700;' : 'color:var(--text-secondary);'}">${ic(IC[fIcon(f.name)], 15)}<span style="flex:1;">${esc(f.name)}</span>${f.unseen ? `<span class="badge" style="font-size:.7rem;">${f.unseen}</span>` : ''}</div>`).join('') +
+      (['trash', 'junk'].includes(S.folder.toLowerCase()) ? '<div style="padding:.5rem;"><button class="btn btn-secondary btn-sm" id="mEmpty" style="font-size:.72rem;">Empty ' + esc(S.folder) + '</button></div>' : '');
     el.querySelectorAll('[data-f]').forEach((d) => d.onclick = () => { S.folder = d.dataset.f; S.page = 0; S.q = ''; S.cur = null; S.sel = null; const s = root.querySelector('#mSearch'); if (s) s.value = ''; loadFolders(); loadList(); drawReader(); });
     const em = el.querySelector('#mEmpty');
     if (em) em.onclick = async () => {
@@ -241,21 +285,30 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
 
   async function loadList() {
     const el = root.querySelector('#mList'); if (!el) return;
-    el.innerHTML = '<div style="padding:1rem;font-size:.75rem;color:var(--text-muted);">Loading...</div>';
+    el.innerHTML = '<div style="padding:1rem;font-size:.78rem;color:var(--text-muted);">Loading...</div>';
     const r = await api('/web/messages', { account: S.account, mailbox: S.folder, page: S.page, query: S.q });
     if (!root.querySelector('#mList')) return;
-    if (!r.success) { el.innerHTML = `<div style="padding:1rem;font-size:.75rem;color:var(--sm-signal);">${esc(r.error)}</div>`; return; }
+    if (!r.success) { el.innerHTML = `<div style="padding:1rem;font-size:.78rem;color:var(--sm-signal);">${esc(r.error)}</div>`; return; }
     S.msgs = r.messages; S.total = r.total;
     const sent = ['sent', 'drafts'].includes(S.folder.toLowerCase());
-    el.innerHTML = r.messages.length ? r.messages.map((m) => `
-      <div data-u="${m.uid}" style="padding:.45rem .6rem;border-bottom:1px solid var(--border-subtle);cursor:pointer;${S.sel === m.uid ? 'background:rgba(var(--wash),0.1);' : ''}">
-        <div style="display:flex;justify-content:space-between;gap:.5rem;font-size:.78rem;${m.seen ? '' : 'font-weight:700;'}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${m.starred ? '&#9733; ' : ''}${esc(nameOf(sent ? m.to : m.from))}</span><span style="color:var(--text-muted);flex-shrink:0;font-size:.7rem;">${fmtDate(m.date)}</span></div>
-        <div style="font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${m.seen ? 'color:var(--text-secondary);' : 'font-weight:600;'}">${esc(m.subject)}</div>
-      </div>`).join('') : `<div style="padding:1.5rem;text-align:center;font-size:.75rem;color:var(--text-muted);">${S.q ? 'Nothing found.' : 'This folder is empty.'}</div>`;
+    el.innerHTML = r.messages.length ? r.messages.map((m) => {
+      const who = sent ? m.to : m.from;
+      return `<div class="mrow" data-u="${m.uid}" style="display:flex;gap:.65rem;padding:.8rem .9rem;border-bottom:1px solid var(--border-subtle);cursor:pointer;${S.sel === m.uid ? 'background:rgba(var(--wash),0.1);' : ''}">
+        ${avatar(who, 40)}
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;justify-content:space-between;gap:.5rem;align-items:center;font-size:.8rem;">
+            <span class="mFrom" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${m.seen ? '' : 'font-weight:700;'}">${esc(nameOf(who))}</span>
+            <span style="display:flex;align-items:center;gap:.35rem;flex-shrink:0;color:var(--text-muted);font-size:.72rem;">${m.has_att ? ic(IC.clip, 12) : ''}${m.starred ? ic(IC.star, 12, true) : ''}<span>${fmtDate(m.date)}</span><span class="mDot" style="width:8px;height:8px;border-radius:50%;background:var(--sm-accent);${m.seen ? 'visibility:hidden;' : ''}"></span></span>
+          </div>
+          <div class="mSub" style="font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;${m.seen ? 'color:var(--text-secondary);' : 'font-weight:600;'}">${esc(m.subject)}</div>
+          <div style="font-size:.75rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;">${esc(m.snippet || '')}</div>
+        </div>
+      </div>`;
+    }).join('') : `<div style="padding:2.5rem 1rem;text-align:center;font-size:.78rem;color:var(--text-muted);display:flex;flex-direction:column;align-items:center;gap:.6rem;">${ic(IC.mail, 30)}<span>${S.q ? 'Nothing found.' : 'This folder is empty.'}</span></div>`;
     el.querySelectorAll('[data-u]').forEach((d) => d.onclick = () => openMsg(parseInt(d.dataset.u, 10)));
     const per = r.per_page, from = r.total ? S.page * per + 1 : 0, to = Math.min(r.total, (S.page + 1) * per);
     const pg = root.querySelector('#mPager');
-    pg.innerHTML = `<span>${from}-${to} of ${r.total}</span><span><button class="btn btn-secondary btn-xs" id="mPrev" ${S.page ? '' : 'disabled'}>&lsaquo;</button> <button class="btn btn-secondary btn-xs" id="mNext" ${to < r.total ? '' : 'disabled'}>&rsaquo;</button></span>`;
+    pg.innerHTML = `<span>${from}-${to} of ${r.total}</span><span><button class="btn btn-secondary btn-sm" id="mPrev" ${S.page ? '' : 'disabled'}>&lsaquo;</button> <button class="btn btn-secondary btn-sm" id="mNext" ${to < r.total ? '' : 'disabled'}>&rsaquo;</button></span>`;
     pg.querySelector('#mPrev').onclick = () => { S.page--; loadList(); };
     pg.querySelector('#mNext').onclick = () => { S.page++; loadList(); };
   }
@@ -264,38 +317,112 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
     S.sel = uid;
     root.querySelectorAll('#mList [data-u]').forEach((d) => d.style.background = parseInt(d.dataset.u, 10) === uid ? 'rgba(var(--wash),0.1)' : '');
     const rd = root.querySelector('#mReader');
-    rd.innerHTML = '<div style="padding:1rem;font-size:.75rem;color:var(--text-muted);">Loading...</div>';
+    rd.innerHTML = '<div style="padding:1rem;font-size:.78rem;color:var(--text-muted);">Loading...</div>';
     const r = await api('/web/read', { account: S.account, mailbox: S.folder, uid });
-    if (!r.success) { rd.innerHTML = `<div style="padding:1rem;font-size:.75rem;color:var(--sm-signal);">${esc(r.error)}</div>`; return; }
+    if (!r.success) { rd.innerHTML = `<div style="padding:1rem;font-size:.78rem;color:var(--sm-signal);">${esc(r.error)}</div>`; return; }
     S.cur = r.message;
     const m = S.msgs.find((x) => x.uid === uid); if (m) m.seen = true;
     drawReader();
     loadFolders();
     const row = root.querySelector(`#mList [data-u="${uid}"]`);
-    if (row) row.firstElementChild.style.fontWeight = '400';
+    if (row) {
+      const f = row.querySelector('.mFrom'), s = row.querySelector('.mSub'), d = row.querySelector('.mDot');
+      if (f) f.style.fontWeight = '400';
+      if (s) { s.style.fontWeight = '400'; s.style.color = 'var(--text-secondary)'; }
+      if (d) d.style.visibility = 'hidden';
+    }
+  }
+
+  // items: [{ name, size, kind: 'image' | 'pdf' | 'text', url, dl }]
+  function openViewer(items, start) {
+    let i = Math.max(0, Math.min(start || 0, items.length - 1));
+    const back = document.createElement('div');
+    back.style.cssText = 'position:absolute;inset:0;background:rgba(0,0,0,.88);display:flex;flex-direction:column;z-index:60;';
+    root.appendChild(back);
+    const close = () => { document.removeEventListener('keydown', key, true); back.remove(); };
+    const key = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (e.key === 'ArrowLeft' && items.length > 1) { i = (i - 1 + items.length) % items.length; show(); }
+      else if (e.key === 'ArrowRight' && items.length > 1) { i = (i + 1) % items.length; show(); }
+    };
+    document.addEventListener('keydown', key, true);
+    back.onclick = (e) => { if (e.target === back || e.target.dataset.bg) close(); };
+    const show = async () => {
+      const a = items[i], k = a.kind, url = a.url;
+      back.innerHTML = `
+        <div style="display:flex;align-items:center;gap:.6rem;padding:.55rem .9rem;background:var(--bg-canvas);border-bottom:1px solid var(--border-subtle);">
+          <span style="font-weight:700;font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</span>
+          <span style="color:var(--text-muted);font-size:.75rem;flex-shrink:0;">${fmtSize(a.size)}${items.length > 1 ? ` &middot; ${i + 1} of ${items.length}` : ''}</span>
+          <span style="flex:1;"></span>
+          ${items.length > 1 ? `<button class="btn btn-secondary btn-sm" id="pvPrev" title="Previous">${ic(IC.left)}</button><button class="btn btn-secondary btn-sm" id="pvNext" title="Next">${ic(IC.right)}</button>` : ''}
+          <a class="btn btn-secondary btn-sm" href="${a.dl}" ${a.local ? `download="${esc(a.name)}"` : ''} style="display:inline-flex;align-items:center;gap:.3rem;text-decoration:none;">${ic(IC.down, 13)} ${a.local ? 'Save copy' : 'Download'}</a>
+          <button class="btn btn-secondary btn-sm" id="pvClose" title="Close (Esc)">${ic(IC.x, 13)}</button>
+        </div>
+        <div data-bg="1" id="pvBody" style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:${k === 'image' ? '1rem' : '0'};overflow:auto;"></div>`;
+      const bd = back.querySelector('#pvBody');
+      back.querySelector('#pvClose').onclick = close;
+      const pv = back.querySelector('#pvPrev'), nx = back.querySelector('#pvNext');
+      if (pv) { pv.onclick = () => { i = (i - 1 + items.length) % items.length; show(); }; nx.onclick = () => { i = (i + 1) % items.length; show(); }; }
+      if (k === 'image') bd.innerHTML = `<img src="${url}" alt="${esc(a.name)}" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;background:#fff;">`;
+      else if (k === 'pdf') bd.innerHTML = `<iframe src="${url}" style="width:100%;height:100%;border:0;background:#fff;"></iframe>`;
+      else {
+        bd.style.alignItems = 'stretch'; bd.style.justifyContent = 'stretch';
+        bd.innerHTML = '<div style="margin:auto;color:#fff;font-size:.8rem;">Loading...</div>';
+        try {
+          const resp = await fetch(url); if (!resp.ok) throw new Error('No preview');
+          const t = await resp.text();
+          if (items[i] !== a) return;
+          bd.innerHTML = `<pre style="margin:0;flex:1;overflow:auto;padding:1rem 1.2rem;background:var(--bg-canvas);font-family:var(--font-mono);font-size:.78rem;white-space:pre-wrap;word-break:break-word;user-select:text;">${esc(t.length > 200000 ? t.slice(0, 200000) + '\n\n[Preview cut. Download the file to see all of it.]' : t)}</pre>`;
+        } catch (e) { bd.innerHTML = '<div style="margin:auto;color:#fff;font-size:.8rem;">This file has no preview.</div>'; }
+      }
+    };
+    show();
+  }
+
+  function preview(m, startIdx) {
+    const list = m.attachments.filter((a) => attKind(a));
+    openViewer(list.map((a) => ({ name: a.name, size: a.size, kind: attKind(a), url: attUrl(m, a, true), dl: attUrl(m, a, false) })), list.findIndex((a) => a.idx === startIdx));
   }
 
   function drawReader(showImages) {
     const rd = root.querySelector('#mReader'); if (!rd) return;
     const m = S.cur;
-    if (!m) { rd.innerHTML = '<div style="margin:auto;font-size:.78rem;color:var(--text-muted);">Select a message to read it.</div>'; return; }
+    if (!m) { rd.innerHTML = `<div style="margin:auto;display:flex;flex-direction:column;align-items:center;gap:.6rem;font-size:.8rem;color:var(--text-muted);">${ic(IC.mail, 34)}<span>Select a message to read it.</span></div>`; return; }
     const others = S.folders.filter((f) => f.name !== S.folder).map((f) => `<option>${esc(f.name)}</option>`).join('');
+    const atts = m.attachments.map((a) => {
+      const k = attKind(a);
+      const top = k === 'image'
+        ? `<div data-pv="${a.idx}" style="height:78px;cursor:pointer;background:rgba(var(--wash),0.08);"><img loading="lazy" src="${attUrl(m, a, true)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;"></div>`
+        : `<div ${k ? `data-pv="${a.idx}"` : ''} style="height:78px;display:flex;align-items:center;justify-content:center;background:rgba(var(--wash),0.08);${k ? 'cursor:pointer;' : ''}"><span style="font-weight:800;font-size:1.1rem;letter-spacing:.06em;color:var(--text-secondary);">${esc(extOf(a.name))}</span></div>`;
+      return `<div class="matt">${top}
+        <div style="padding:.45rem .55rem;">
+          <div title="${esc(a.name)}" style="font-size:.78rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</div>
+          <div style="font-size:.7rem;color:var(--text-muted);margin-bottom:.35rem;">${fmtSize(a.size)}</div>
+          <div style="display:flex;gap:.3rem;">${k ? `<button class="btn btn-secondary btn-sm" data-pv="${a.idx}" style="display:inline-flex;align-items:center;gap:.25rem;font-size:.7rem;">${ic(IC.eye, 12)} Preview</button>` : ''}<a class="btn btn-secondary btn-sm" href="${attUrl(m, a, false)}" style="display:inline-flex;align-items:center;gap:.25rem;font-size:.7rem;text-decoration:none;">${ic(IC.down, 12)} Download</a></div>
+        </div></div>`;
+    }).join('');
     rd.innerHTML = `
-      <div style="padding:.5rem .8rem;border-bottom:1px solid var(--border-subtle);flex-shrink:0;">
-        <div style="font-weight:700;font-size:.9rem;margin-bottom:.3rem;">${esc(m.subject)}</div>
-        <div style="font-size:.74rem;color:var(--text-secondary);line-height:1.5;">
-          <div><b>From</b> ${esc(m.from)}</div><div><b>To</b> ${esc(m.to)}</div>${m.cc ? `<div><b>Cc</b> ${esc(m.cc)}</div>` : ''}<div><b>Date</b> ${esc(m.date)}</div>
+      <div style="padding:.9rem 1.1rem .7rem;border-bottom:1px solid var(--border-subtle);flex-shrink:0;">
+        <div class="selectable" style="font-weight:700;font-size:1.15rem;line-height:1.3;">${esc(m.subject)}</div>
+        <div style="display:flex;gap:.7rem;align-items:center;margin-top:.7rem;">
+          ${avatar(m.from, 44)}
+          <div class="selectable" style="min-width:0;flex:1;">
+            <div style="font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${esc(nameOf(m.from))}</b> <span style="color:var(--text-muted);">&lt;${esc(emailOf(m.from))}&gt;</span></div>
+            <div style="font-size:.75rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(m.to)}">to ${esc(m.to)}${m.cc ? ` &middot; cc ${esc(m.cc)}` : ''}</div>
+          </div>
+          <div style="font-size:.75rem;color:var(--text-muted);flex-shrink:0;">${esc(fullDate(m.date))}</div>
         </div>
-        <div style="display:flex;gap:.3rem;margin-top:.5rem;flex-wrap:wrap;align-items:center;">
-          ${btn('mReply', 'Reply')}${btn('mReplyAll', 'Reply all')}${btn('mFwd', 'Forward')}${btn('mUnread', 'Mark unread')}${btn('mStar', 'Star')}${btn('mDel', 'Delete')}
-          <select id="mMove" ${inp.replace('padding:.3rem', 'width:auto;padding:.2rem')}><option value="">Move to...</option>${others}</select>
+        <div style="display:flex;gap:.3rem;margin-top:.7rem;flex-wrap:wrap;align-items:center;">
+          ${btnS('mReply', 'Reply')}${btnS('mReplyAll', 'Reply all')}${btnS('mFwd', 'Forward')}${btnS('mUnread', 'Mark unread')}${btnS('mStar', 'Star')}${btnS('mDel', 'Delete')}
+          <select id="mMove" ${inpM.replace('padding:.4rem', 'width:auto;padding:.3rem')}><option value="">Move to...</option>${others}</select>
         </div>
       </div>
-      <div style="flex:1;min-height:0;overflow:auto;">
-        ${m.html ? `<div style="padding:.3rem .8rem;font-size:.7rem;color:var(--text-muted);">${showImages ? '' : 'Remote images are blocked. <a href="#" id="mImgs">Show them</a>'}</div><iframe id="mFrame" sandbox="" style="width:100%;height:calc(100% - 28px);border:0;background:#fff;"></iframe>`
-          : `<pre style="margin:0;padding:.8rem;white-space:pre-wrap;word-break:break-word;font-family:var(--font-sans);font-size:.8rem;">${esc(m.text)}</pre>`}
-        ${m.attachments.length ? `<div style="padding:.5rem .8rem;border-top:1px solid var(--border-subtle);font-size:.74rem;">${m.attachments.map((a) => `<a href="${base}/web/attachment?account=${encodeURIComponent(S.account)}&mailbox=${encodeURIComponent(S.folder)}&uid=${m.uid}&idx=${a.idx}" style="margin-right:.8rem;">${esc(a.name)} (${fmtSize(a.size)})</a>`).join('')}</div>` : ''}
+      ${m.attachments.length ? `<div style="padding:.65rem 1.1rem;border-bottom:1px solid var(--border-subtle);flex-shrink:0;"><div style="${HD}margin-bottom:.45rem;display:flex;align-items:center;gap:.35rem;">${ic(IC.clip, 12)} ${m.attachments.length} attachment${m.attachments.length > 1 ? 's' : ''}</div><div style="display:flex;gap:.6rem;overflow-x:auto;padding-bottom:.25rem;">${atts}</div></div>` : ''}
+      <div style="flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;">
+        ${m.html ? `<div style="padding:.35rem 1.1rem;font-size:.72rem;color:var(--text-muted);flex-shrink:0;">${showImages ? '' : 'Remote images are blocked. <a href="#" id="mImgs">Show them</a>'}</div><iframe id="mFrame" sandbox="" style="width:100%;flex:1;min-height:200px;border:0;background:#fff;"></iframe>`
+          : `<pre style="margin:0;padding:1rem 1.2rem;white-space:pre-wrap;word-break:break-word;font-family:var(--font-sans);font-size:.8rem;line-height:1.6;">${esc(m.text)}</pre>`}
       </div>`;
+    rd.querySelectorAll('[data-pv]').forEach((el) => el.onclick = () => preview(m, parseInt(el.dataset.pv, 10)));
     const fr = rd.querySelector('#mFrame');
     if (fr) {
       const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src data:${showImages ? ' https: http:' : ''};`;
@@ -322,40 +449,120 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
   function compose(o = {}) {
     const back = document.createElement('div');
     back.style.cssText = 'position:absolute;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:50;';
+    const row = (label, inner, extra = '') => `<div style="display:flex;align-items:center;gap:.6rem;border-bottom:1px solid var(--border-subtle);padding:.1rem 0;${extra}"><span style="width:52px;flex-shrink:0;font-size:.75rem;color:var(--text-muted);">${label}</span><div style="flex:1;min-width:0;display:flex;align-items:center;gap:.4rem;">${inner}</div></div>`;
+    const bare = 'class="form-control" style="font-size:.8rem;padding:.4rem .3rem;border:0;background:transparent;box-shadow:none;width:100%;"';
     back.innerHTML = `
-      <div style="width:min(640px,94%);max-height:94%;background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;">
-        <div style="padding:.5rem .8rem;font-weight:700;font-size:.85rem;border-bottom:1px solid var(--border-subtle);">New message</div>
-        <div style="padding:.6rem .8rem;display:flex;flex-direction:column;gap:.4rem;overflow:auto;">
-          <select id="cFrom" ${inp}>${S.st.mailboxes.map((x) => `<option ${x === S.account ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
-          <input id="cTo" ${inp} placeholder="To (comma separated)" value="${esc(o.to || '')}">
-          <input id="cCc" ${inp} placeholder="Cc" value="${esc(o.cc || '')}">
-          <input id="cBcc" ${inp} placeholder="Bcc">
-          <input id="cSub" ${inp} placeholder="Subject" value="${esc(o.subject || '')}">
-          <textarea id="cText" ${inp} rows="12" style="font-size:.8rem;font-family:var(--font-sans);resize:vertical;">${esc(o.text || '')}</textarea>
-          <input id="cFiles" type="file" multiple style="font-size:.74rem;">
-          <div id="cErr" style="font-size:.74rem;color:var(--sm-signal);"></div>
+      <div style="width:min(680px,94%);max-height:94%;background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;">
+        <div style="padding:.6rem .9rem;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border-subtle);">
+          <span style="font-weight:700;font-size:.8rem;display:flex;align-items:center;gap:.45rem;">${ic(IC.pen)} ${o.subject ? esc(o.subject) : 'New message'}</span>
+          <button class="btn btn-secondary btn-sm" id="cX" title="Close">${ic(IC.x, 13)}</button>
         </div>
-        <div style="padding:.5rem .8rem;border-top:1px solid var(--border-subtle);display:flex;justify-content:flex-end;gap:.4rem;">${btn('cCancel', 'Cancel')}${btn('cSend', 'Send', 'btn-primary')}</div>
+        <div style="padding:.2rem .9rem 0;display:flex;flex-direction:column;overflow:auto;">
+          ${row('From', `<select id="cFrom" ${bare}>${S.st.mailboxes.map((x) => `<option ${x === S.account ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}
+          ${row('To', `<input id="cTo" ${bare} placeholder="name@example.com, comma separated" value="${esc(o.to || '')}"><a href="#" id="cMore" style="font-size:.75rem;white-space:nowrap;">Cc / Bcc</a>`)}
+          <div id="cCcRows" style="display:${o.cc ? 'block' : 'none'};">${row('Cc', `<input id="cCc" ${bare} value="${esc(o.cc || '')}">`)}${row('Bcc', `<input id="cBcc" ${bare}>`)}</div>
+          ${row('Subject', `<input id="cSub" ${bare} value="${esc(o.subject || '')}">`)}
+          <div id="cTb" style="display:flex;gap:.25rem;flex-wrap:wrap;padding:.4rem 0;border-bottom:1px solid var(--border-subtle);">
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="bold" title="Bold (Ctrl+B)" style="min-width:32px;"><b>B</b></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="italic" title="Italic (Ctrl+I)" style="min-width:32px;"><i>I</i></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="underline" title="Underline (Ctrl+U)" style="min-width:32px;"><u>U</u></button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="insertUnorderedList" title="Bulleted list">${ic(IC.list, 14)}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="insertOrderedList" title="Numbered list" style="min-width:32px;">1.</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="quote" title="Quote" style="min-width:32px;">&ldquo;</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="link" title="Insert link">${ic(IC.link, 14)}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-cmd="removeFormat" title="Clear formatting">Clear</button>
+          </div>
+          <div id="cEd" contenteditable="true" spellcheck="true" style="min-height:230px;max-height:46vh;overflow:auto;padding:.7rem .15rem;font-size:.8rem;line-height:1.55;outline:none;word-break:break-word;color:var(--text-primary);cursor:text;-webkit-user-select:text;user-select:text;">${esc(o.text || '').replace(/\n/g, '<br>')}</div>
+          <div id="cChips" style="display:flex;gap:.4rem;flex-wrap:wrap;padding-bottom:.5rem;"></div>
+          <div id="cErr" style="font-size:.78rem;color:var(--sm-signal);padding-bottom:.3rem;"></div>
+        </div>
+        <div style="padding:.55rem .9rem;border-top:1px solid var(--border-subtle);display:flex;align-items:center;gap:.4rem;">
+          <button class="btn btn-secondary btn-sm" id="cAttach" style="display:inline-flex;align-items:center;gap:.3rem;">${ic(IC.clip, 13)} Attach files</button>
+          <span id="cSize" style="font-size:.72rem;color:var(--text-muted);"></span>
+          <input id="cFiles" type="file" multiple style="display:none;">
+          <span style="flex:1;"></span>${btnS('cCancel', 'Cancel')}${btnS('cSend', 'Send', 'btn-primary')}
+        </div>
       </div>`;
     root.appendChild(back);
-    back.querySelector('#cCancel').onclick = () => back.remove();
-    back.querySelector('#cSend').onclick = async (e) => {
+    const q = (s) => back.querySelector(s);
+    let files = [];
+    let urls = [];
+    const draw = () => {
+      urls.forEach((u) => URL.revokeObjectURL(u)); urls = files.map((f) => URL.createObjectURL(f));
+      q('#cChips').innerHTML = files.map((f, i) => {
+        const k = attKind({ type: f.type, name: f.name });
+        const top = k === 'image'
+          ? `<img src="${urls[i]}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">`
+          : `<span style="font-weight:800;font-size:.8rem;letter-spacing:.06em;color:var(--text-secondary);">${esc(extOf(f.name))}</span>`;
+        return `<div style="display:flex;align-items:center;gap:.5rem;border:1px solid var(--border-subtle);border-radius:8px;padding:.3rem .4rem .3rem .3rem;background:rgba(var(--shade),0.2);max-width:240px;">
+          <div ${k ? `data-pv="${i}" title="Preview"` : ''} style="width:42px;height:42px;border-radius:6px;overflow:hidden;background:rgba(var(--wash),0.08);display:flex;align-items:center;justify-content:center;flex-shrink:0;${k ? 'cursor:pointer;' : ''}">${top}</div>
+          <div style="min-width:0;"><div title="${esc(f.name)}" style="font-size:.75rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;">${esc(f.name)}</div><div style="font-size:.7rem;color:var(--text-muted);">${fmtSize(f.size)}${k ? ` &middot; <a href="#" data-pv="${i}">Preview</a>` : ''}</div></div>
+          <a href="#" data-rm="${i}" style="display:flex;color:var(--text-muted);" title="Remove">${ic(IC.x, 13)}</a></div>`;
+      }).join('');
+      q('#cSize').textContent = files.length ? `${files.length} file${files.length > 1 ? 's' : ''}, ${fmtSize(files.reduce((a, f) => a + f.size, 0))}` : '';
+      q('#cChips').querySelectorAll('[data-rm]').forEach((a) => a.onclick = (e) => { e.preventDefault(); files.splice(parseInt(a.dataset.rm, 10), 1); draw(); });
+      q('#cChips').querySelectorAll('[data-pv]').forEach((a) => a.onclick = (e) => {
+        e.preventDefault();
+        const idx = [], items = [];
+        files.forEach((f, n) => { const k = attKind({ type: f.type, name: f.name }); if (k) { idx.push(n); items.push({ name: f.name, size: f.size, kind: k, url: urls[n], dl: urls[n], local: true }); } });
+        openViewer(items, idx.indexOf(parseInt(a.dataset.pv, 10)));
+      });
+    };
+    const add = (list) => { for (const f of list) files.push(f); draw(); };
+    const ed0 = q('#cEd');
+    ed0.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain')); });
+    q('#cTb').onmousedown = (e) => { if (e.target.closest('button')) e.preventDefault(); };
+    q('#cTb').onclick = async (e) => {
+      const bt = e.target.closest('[data-cmd]'); if (!bt) return;
+      const cmd = bt.dataset.cmd;
+      ed0.focus();
+      if (cmd === 'quote') document.execCommand('formatBlock', false, 'blockquote');
+      else if (cmd === 'link') {
+        const sel = window.getSelection(), rng = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+        let url = await DesktopModal.prompt({ title: 'Insert link', message: 'Link address:', placeholder: 'https://example.com', confirmText: 'Add' });
+        if (!url) return;
+        url = url.trim(); if (!/^(https?:|mailto:)/i.test(url)) url = 'https://' + url;
+        ed0.focus();
+        if (rng) { sel.removeAllRanges(); sel.addRange(rng); }
+        if (rng && rng.collapsed) document.execCommand('insertHTML', false, `<a href="${esc(url)}">${esc(url)}</a>`);
+        else document.execCommand('createLink', false, url);
+      } else document.execCommand(cmd, false, null);
+    };
+    q('#cAttach').onclick = () => q('#cFiles').click();
+    q('#cFiles').onchange = (e) => { add(e.target.files); e.target.value = ''; };
+    back.ondragover = (e) => e.preventDefault();
+    back.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) add(e.dataTransfer.files); };
+    q('#cMore').onclick = (e) => { e.preventDefault(); q('#cCcRows').style.display = 'block'; e.target.remove(); };
+    const closeC = () => { urls.forEach((u) => URL.revokeObjectURL(u)); back.remove(); };
+    q('#cX').onclick = q('#cCancel').onclick = closeC;
+    q('#cSend').onclick = async (e) => {
       const fd = new FormData();
-      fd.append('account', back.querySelector('#cFrom').value);
-      fd.append('to', back.querySelector('#cTo').value);
-      fd.append('cc', back.querySelector('#cCc').value);
-      fd.append('bcc', back.querySelector('#cBcc').value);
-      fd.append('subject', back.querySelector('#cSub').value);
-      fd.append('text', back.querySelector('#cText').value);
+      fd.append('account', q('#cFrom').value);
+      fd.append('to', q('#cTo').value);
+      fd.append('cc', q('#cCc').value);
+      fd.append('bcc', q('#cBcc').value);
+      fd.append('subject', q('#cSub').value);
+      const ed = q('#cEd');
+      fd.append('text', ed.innerText.replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim());
+      if (ed.querySelector('b,strong,i,em,u,ul,ol,li,blockquote,a')) {
+        const c = ed.cloneNode(true);
+        c.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((n) => n.remove());
+        c.querySelectorAll('*').forEach((n) => {
+          [...n.attributes].forEach((at) => { if (/^on/i.test(at.name) || at.name === 'contenteditable') n.removeAttribute(at.name); });
+          if (n.tagName === 'A') { if (!/^(https?:|mailto:)/i.test(n.getAttribute('href') || '')) n.removeAttribute('href'); n.setAttribute('target', '_blank'); n.style.color = '#1a73e8'; }
+          if (n.tagName === 'BLOCKQUOTE') n.style.cssText = 'margin:0 0 0 .5em;padding-left:.8em;border-left:3px solid #ccc;color:#555';
+        });
+        fd.append('html', '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#202124">' + c.innerHTML + '</div>');
+      }
       if (o.msg) { fd.append('in_reply_to', o.msg.message_id || ''); fd.append('references', o.msg.references || ''); }
-      for (const f of back.querySelector('#cFiles').files) fd.append('files', f);
-      const err = back.querySelector('#cErr'); err.textContent = '';
+      for (const f of files) fd.append('files', f);
+      const err = q('#cErr'); err.textContent = '';
       const r = await busy(e.target, 'Sending...', async () => {
         const resp = await fetch(base + '/web/send', { method: 'POST', body: fd });
         try { return await resp.json(); } catch (x) { return { success: false, error: 'Bad response' }; }
       });
       if (!r.success) { err.textContent = r.error; return; }
-      back.remove();
+      closeC();
       if (S.folder.toLowerCase() === 'sent') loadList();
       loadFolders();
     };
@@ -368,7 +575,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       <div style="width:300px;border-right:1px solid var(--border-subtle);padding:.6rem;overflow:auto;flex-shrink:0;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem;"><span style="${HD}">Domains</span>${btn('dAdd', 'Add domain', 'btn-primary')}</div>
         ${st.domains.length ? st.domains.map((d) => `<div data-d="${esc(d)}" style="padding:.4rem .5rem;border-radius:6px;font-size:.78rem;cursor:pointer;display:flex;justify-content:space-between;${d === S.domain ? 'background:rgba(var(--wash),0.1);font-weight:600;' : ''}"><span>${esc(d)}</span><span style="color:var(--text-muted);font-size:.7rem;">${st.mailboxes.filter((m) => m.endsWith('@' + d)).length} mailbox</span></div>`).join('') : '<div style="font-size:.76rem;color:var(--text-muted);">No domain yet.</div>'}
-        <div style="margin-top:1rem;font-size:.72rem;color:var(--text-muted);">Host name: <b>${esc(st.hostname)}</b><br>Server IP: <b>${esc(st.ip || 'unknown')}</b></div>
+        <div style="margin-top:1rem;font-size:.72rem;color:var(--text-muted);"><span class="selectable">Host name: <b>${esc(st.hostname)}</b><br>Server IP: <b>${esc(st.ip || 'unknown')}</b></span></div>
         <div style="margin-top:.7rem;">${btn('dCert', 'Get free TLS certificate')}</div>
         <div style="font-size:.7rem;color:var(--text-muted);margin-top:.3rem;">Mail apps need a real certificate. Until then the server uses a self-signed one.</div>
       </div>
@@ -404,7 +611,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
         <div style="color:var(--text-muted);margin-bottom:.6rem;">Add these at your DNS provider. Set the PTR (reverse DNS) of the server IP to ${esc(st.hostname)} in your VPS provider panel.</div>
         <table style="width:100%;border-collapse:collapse;font-size:.74rem;">
           <tr style="text-align:left;color:var(--text-muted);"><th style="padding:.25rem;">Type</th><th>Name</th><th>Value</th><th></th></tr>
-          ${S.dns.records.map((r, i) => `<tr style="border-top:1px solid var(--border-subtle);vertical-align:top;"><td style="padding:.35rem .25rem;font-weight:700;">${r.type}</td><td style="font-family:var(--font-mono);word-break:break-all;padding-right:.5rem;">${esc(r.name)}</td><td style="font-family:var(--font-mono);word-break:break-all;padding-right:.5rem;">${r.priority ? r.priority + ' ' : ''}${esc(r.value)}<div style="font-family:var(--font-sans);color:var(--text-muted);margin-top:.15rem;">${esc(r.note)}</div></td><td><button class="btn btn-secondary btn-xs" data-copy="${i}" style="font-size:.68rem;">Copy</button></td></tr>`).join('')}
+          ${S.dns.records.map((r, i) => `<tr style="border-top:1px solid var(--border-subtle);vertical-align:top;"><td style="padding:.35rem .25rem;font-weight:700;">${r.type}</td><td class="selectable" style="font-family:var(--font-mono);word-break:break-all;padding-right:.5rem;">${esc(r.name)}</td><td class="selectable" style="font-family:var(--font-mono);word-break:break-all;padding-right:.5rem;">${r.priority ? r.priority + ' ' : ''}${esc(r.value)}<div style="font-family:var(--font-sans);color:var(--text-muted);margin-top:.15rem;">${esc(r.note)}</div></td><td><button class="btn btn-secondary btn-xs" data-copy="${i}" style="font-size:.68rem;">Copy</button></td></tr>`).join('')}
         </table>`;
       det.querySelectorAll('[data-copy]').forEach((b) => b.onclick = () => { navigator.clipboard.writeText(S.dns.records[b.dataset.copy].value); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); });
       det.querySelector('#dCf').onclick = async (e) => {
@@ -575,8 +782,8 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
     let relays = [];
     body.innerHTML = `<div style="flex:1;overflow:auto;padding:.8rem 1rem;font-size:.78rem;">
       <div style="${HD}">Sending</div>
-      <div style="color:var(--text-secondary);line-height:1.55;max-width:900px;margin:.4rem 0 .6rem;">Each mail domain can send through its own relay account, because different domains often use different provider accounts. A domain with no relay sends directly from this server on port 25, which many cloud providers block (Azure for Students, Oracle, GCP and others). Receiving is not affected. Mail is still signed with your own DKIM key.</div>
-      <div id="rRoutes" style="border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;max-width:900px;"></div>
+      <div style="color:var(--text-secondary);line-height:1.55;margin:.4rem 0 .6rem;">Each mail domain can send through its own relay account, because different domains often use different provider accounts. A domain with no relay sends directly from this server on port 25, which many cloud providers block (Azure for Students, Oracle, GCP and others). Receiving is not affected. Mail is still signed with your own DKIM key.</div>
+      <div id="rRoutes" style="border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;"></div>
       <div style="display:flex;gap:1.2rem;flex-wrap:wrap;margin-top:1rem;align-items:flex-start;">
         <div style="flex:1 1 340px;min-width:300px;">
           <div style="${HD}">Set a relay account</div>
@@ -726,6 +933,527 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
     };
   }
 
+  // ---------------------------------------------------------------- send from code
+  function tabCode(body) {
+    const H = S.st.hostname || 'mail.example.com';
+    const boxes = S.st.mailboxes;
+    const LANGS = [['curl', 'curl'], ['python', 'Python'], ['node', 'Node.js'], ['php', 'PHP'], ['go', 'Go'], ['ruby', 'Ruby'], ['java', 'Java'], ['csharp', 'C# / .NET'], ['rust', 'Rust'], ['perl', 'Perl'], ['c', 'C / C++'], ['dart', 'Dart / Flutter'], ['powershell', 'PowerShell'], ['msmtp', 'Shell + cron (msmtp)'], ['swaks', 'swaks (shell)'], ['spring', 'Spring Boot'], ['django', 'Django'], ['laravel', 'Laravel'], ['rails', 'Rails'], ['wordpress', 'WordPress']];
+    let lang = 'python', insecure = true, from = boxes[0] || ('you@' + H);
+    const EX = {
+      java: (U, T, H, ins) => `// Maven: org.eclipse.angus:angus-mail  (Jakarta Mail)
+import jakarta.mail.*;
+import jakarta.mail.internet.*;
+import java.util.Properties;
+
+public class Send {
+  public static void main(String[] args) throws Exception {
+    Properties p = new Properties();
+    p.put("mail.smtp.host", "${H}");
+    p.put("mail.smtp.port", "587");
+    p.put("mail.smtp.auth", "true");
+    p.put("mail.smtp.starttls.enable", "true");
+    p.put("mail.smtp.starttls.required", "true");${ins ? `
+    p.put("mail.smtp.ssl.trust", "${H}");   // only while the server has a self-signed certificate` : ''}
+
+    Session s = Session.getInstance(p, new Authenticator() {
+      protected PasswordAuthentication getPasswordAuthentication() {
+        return new PasswordAuthentication("${U}", "YOUR_PASSWORD");
+      }
+    });
+
+    MimeMessage m = new MimeMessage(s);
+    m.setFrom(new InternetAddress("${U}", "Your Name"));
+    m.setRecipients(Message.RecipientType.TO, "${T}");
+    m.setSubject("Hello from my server");
+    m.setContent("<h1>Hello</h1><p>This is <b>bold</b>.</p>", "text/html; charset=utf-8");
+    Transport.send(m);
+  }
+}`,
+      spring: (U, T, H, ins) => `# application.properties
+spring.mail.host=${H}
+spring.mail.port=587
+spring.mail.username=${U}
+spring.mail.password=YOUR_PASSWORD
+spring.mail.properties.mail.smtp.auth=true
+spring.mail.properties.mail.smtp.starttls.enable=true
+spring.mail.properties.mail.smtp.starttls.required=true${ins ? `
+spring.mail.properties.mail.smtp.ssl.trust=${H}` : ''}
+
+// Service code (spring-boot-starter-mail)
+@Autowired JavaMailSender sender;
+
+void send() throws Exception {
+  MimeMessage m = sender.createMimeMessage();
+  MimeMessageHelper h = new MimeMessageHelper(m, true, "UTF-8");   // true = multipart, allows attachments
+  h.setFrom("${U}");
+  h.setTo("${T}");
+  h.setSubject("Hello from my server");
+  h.setText("Plain text version", "<h1>Hello</h1><p>This is <b>bold</b>.</p>");
+  sender.send(m);
+}`,
+      csharp: (U, T, H, ins) => `// dotnet add package MailKit
+using MailKit.Net.Smtp;
+using MailKit.Security;
+using MimeKit;
+
+var m = new MimeMessage();
+m.From.Add(new MailboxAddress("Your Name", "${U}"));
+m.To.Add(MailboxAddress.Parse("${T}"));
+m.Subject = "Hello from my server";
+var body = new BodyBuilder {
+    TextBody = "Plain text version",
+    HtmlBody = "<h1>Hello</h1><p>This is <b>bold</b>.</p>"
+};
+// body.Attachments.Add("file.pdf");
+m.Body = body.ToMessageBody();
+
+using var c = new SmtpClient();${ins ? `
+c.ServerCertificateValidationCallback = (s, cert, chain, errors) => true;   // only while the server has a self-signed certificate` : ''}
+await c.ConnectAsync("${H}", 587, SecureSocketOptions.StartTls);
+await c.AuthenticateAsync("${U}", "YOUR_PASSWORD");
+await c.SendAsync(m);
+await c.DisconnectAsync(true);`,
+      rust: (U, T, H, ins) => `// cargo add lettre
+use lettre::message::MultiPart;
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::{Message, SmtpTransport, Transport};
+
+fn main() {
+    let email = Message::builder()
+        .from("Your Name <${U}>".parse().unwrap())
+        .to("${T}".parse().unwrap())
+        .subject("Hello from my server")
+        .multipart(MultiPart::alternative_plain_html(
+            String::from("Plain text version"),
+            String::from("<h1>Hello</h1><p>This is <b>bold</b>.</p>"),
+        ))
+        .unwrap();
+
+    let tls = TlsParameters::builder("${H}".to_string())${ins ? `
+        .dangerous_accept_invalid_certs(true)   // only while the server has a self-signed certificate` : ''}
+        .build()
+        .unwrap();
+
+    let mailer = SmtpTransport::builder_dangerous("${H}")
+        .port(587)
+        .tls(Tls::Required(tls))   // STARTTLS
+        .credentials(Credentials::new("${U}".to_string(), "YOUR_PASSWORD".to_string()))
+        .build();
+
+    mailer.send(&email).unwrap();
+}`,
+      perl: (U, T, H, ins) => `# cpanm Email::MIME Email::Sender
+use strict; use warnings;
+use Email::MIME;
+use Email::Sender::Simple qw(sendmail);
+use Email::Sender::Transport::SMTP;
+
+my $email = Email::MIME->create(
+  header_str => [ From => 'Your Name <${U}>', To => '${T}', Subject => 'Hello from my server' ],
+  attributes => { content_type => 'multipart/alternative' },
+  parts => [
+    Email::MIME->create(
+      attributes => { content_type => 'text/plain', charset => 'UTF-8', encoding => 'quoted-printable' },
+      body_str   => 'Plain text version'),
+    Email::MIME->create(
+      attributes => { content_type => 'text/html', charset => 'UTF-8', encoding => 'quoted-printable' },
+      body_str   => '<h1>Hello</h1><p>This is <b>bold</b>.</p>'),
+  ],
+);
+
+my $transport = Email::Sender::Transport::SMTP->new(
+  host => '${H}', port => 587, ssl => 'starttls',
+  sasl_username => '${U}', sasl_password => 'YOUR_PASSWORD',${ins ? `
+  ssl_options => { SSL_verify_mode => 0 },   # only while the server has a self-signed certificate` : ''}
+);
+sendmail($email, { transport => $transport });`,
+      powershell: (U, T, H, ins) => `${ins ? `# only while the server has a self-signed certificate
+[System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+
+` : ''}$pass = ConvertTo-SecureString "YOUR_PASSWORD" -AsPlainText -Force
+$cred = New-Object System.Management.Automation.PSCredential("${U}", $pass)
+
+# Send-MailMessage is marked obsolete by Microsoft but still works. For new code use MailKit (see C#).
+Send-MailMessage -SmtpServer "${H}" -Port 587 -UseSsl -Credential $cred \`
+  -From "Your Name <${U}>" -To "${T}" \`
+  -Subject "Hello from my server" \`
+  -Body "<h1>Hello</h1><p>This is <b>bold</b>.</p>" -BodyAsHtml \`
+  -Encoding UTF8
+# -Attachments "C:\\path\\file.pdf"`,
+      c: (U, T, H, ins) => String.raw`// gcc send.c -lcurl -o send
+#include <stdio.h>
+#include <string.h>
+#include <curl/curl.h>
+
+static const char *payload =
+  "From: Your Name <${U}>\r\n"
+  "To: ${T}\r\n"
+  "Subject: Hello from my server\r\n"
+  "MIME-Version: 1.0\r\n"
+  "Content-Type: text/html; charset=utf-8\r\n"
+  "\r\n"
+  "<h1>Hello</h1><p>This is <b>bold</b>.</p>\r\n";
+
+struct upload { const char *p; size_t left; };
+
+static size_t reader(char *buf, size_t size, size_t n, void *ud) {
+  struct upload *u = ud;
+  size_t max = size * n;
+  if (!max || !u->left) return 0;
+  if (u->left < max) max = u->left;
+  memcpy(buf, u->p, max);
+  u->p += max; u->left -= max;
+  return max;
+}
+
+int main(void) {
+  struct upload u = { payload, strlen(payload) };
+  CURL *c = curl_easy_init();
+  struct curl_slist *to = curl_slist_append(NULL, "<${T}>");
+
+  curl_easy_setopt(c, CURLOPT_URL, "smtp://${H}:587");
+  curl_easy_setopt(c, CURLOPT_USE_SSL, (long)CURLUSESSL_ALL);   /* STARTTLS */${ins ? `
+  curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);   /* only while the server has a self-signed certificate */
+  curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);` : ''}
+  curl_easy_setopt(c, CURLOPT_USERNAME, "${U}");
+  curl_easy_setopt(c, CURLOPT_PASSWORD, "YOUR_PASSWORD");
+  curl_easy_setopt(c, CURLOPT_MAIL_FROM, "<${U}>");
+  curl_easy_setopt(c, CURLOPT_MAIL_RCPT, to);
+  curl_easy_setopt(c, CURLOPT_READFUNCTION, reader);
+  curl_easy_setopt(c, CURLOPT_READDATA, &u);
+  curl_easy_setopt(c, CURLOPT_UPLOAD, 1L);
+
+  CURLcode r = curl_easy_perform(c);
+  if (r != CURLE_OK) fprintf(stderr, "send failed: %s\n", curl_easy_strerror(r));
+
+  curl_slist_free_all(to);
+  curl_easy_cleanup(c);
+  return (int)r;
+}`,
+      dart: (U, T, H, ins) => `// dart pub add mailer
+import 'package:mailer/mailer.dart';
+import 'package:mailer/smtp_server.dart';
+
+Future<void> main() async {
+  final server = SmtpServer(
+    '${H}',
+    port: 587,
+    username: '${U}',
+    password: 'YOUR_PASSWORD',
+    ssl: false,            // false + port 587 = STARTTLS${ins ? `
+    ignoreBadCertificate: true,   // only while the server has a self-signed certificate` : ''}
+  );
+
+  final message = Message()
+    ..from = Address('${U}', 'Your Name')
+    ..recipients.add('${T}')
+    ..subject = 'Hello from my server'
+    ..text = 'Plain text version'
+    ..html = '<h1>Hello</h1><p>This is <b>bold</b>.</p>';
+
+  await send(message, server);
+}`,
+      msmtp: (U, T, H, ins) => `# Handy for cron jobs and shell scripts. Install: sudo apt install msmtp
+# Put this in ~/.msmtprc and run: chmod 600 ~/.msmtprc
+defaults
+auth           on
+tls            on
+tls_starttls   on${ins ? `
+tls_certcheck  off      # only while the server has a self-signed certificate` : `
+tls_trust_file /etc/ssl/certs/ca-certificates.crt`}
+
+account        shellman
+host           ${H}
+port           587
+from           ${U}
+user           ${U}
+password       YOUR_PASSWORD
+
+account default : shellman
+
+# Send (plain text):
+printf 'To: ${T}\\nFrom: ${U}\\nSubject: Hello from my server\\n\\nHello from cron\\n' | msmtp ${T}`,
+      django: (U, T, H, ins) => `# settings.py
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = "${H}"
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True          # STARTTLS
+EMAIL_HOST_USER = "${U}"
+EMAIL_HOST_PASSWORD = os.environ["MAIL_PASSWORD"]
+DEFAULT_FROM_EMAIL = "${U}"
+${ins ? `
+# Only while the server has a self-signed certificate: use this backend instead
+#   EMAIL_BACKEND = "myapp.mail.UnverifiedBackend"
+# myapp/mail.py
+#   import ssl
+#   from django.core.mail.backends.smtp import EmailBackend
+#   class UnverifiedBackend(EmailBackend):
+#       @property
+#       def ssl_context(self):
+#           c = ssl.create_default_context()
+#           c.check_hostname = False
+#           c.verify_mode = ssl.CERT_NONE
+#           return c
+` : ''}
+# Anywhere in your code
+from django.core.mail import EmailMultiAlternatives
+m = EmailMultiAlternatives("Hello from my server", "Plain text version", "${U}", ["${T}"])
+m.attach_alternative("<h1>Hello</h1><p>This is <b>bold</b>.</p>", "text/html")
+# m.attach_file("/path/file.pdf")
+m.send()`,
+      laravel: (U, T, H, ins) => `# .env
+MAIL_MAILER=smtp
+MAIL_HOST=${H}
+MAIL_PORT=587
+MAIL_USERNAME=${U}
+MAIL_PASSWORD=YOUR_PASSWORD
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS="${U}"
+MAIL_FROM_NAME="Your Name"
+${ins ? `
+// Only while the server has a self-signed certificate:
+// config/mail.php, inside mailers => smtp => [ ... ]
+//   'verify_peer' => false,
+` : ''}
+// Anywhere in your code
+use Illuminate\\Support\\Facades\\Mail;
+
+Mail::html('<h1>Hello</h1><p>This is <b>bold</b>.</p>', function ($m) {
+    $m->to('${T}')->subject('Hello from my server');
+});`,
+      rails: (U, T, H, ins) => `# config/environments/production.rb
+config.action_mailer.delivery_method = :smtp
+config.action_mailer.smtp_settings = {
+  address:              "${H}",
+  port:                 587,
+  user_name:            "${U}",
+  password:             ENV["MAIL_PASSWORD"],
+  authentication:       :plain,
+  enable_starttls_auto: true${ins ? `,
+  openssl_verify_mode:  "none"   # only while the server has a self-signed certificate` : ''}
+}
+config.action_mailer.default_options = { from: "${U}" }
+
+# app/mailers/app_mailer.rb
+class AppMailer < ApplicationMailer
+  def hello
+    mail(to: "${T}", subject: "Hello from my server") do |format|
+      format.text { render plain: "Plain text version" }
+      format.html { render html: "<h1>Hello</h1><p>This is <b>bold</b>.</p>".html_safe }
+    end
+  end
+end
+# AppMailer.hello.deliver_now`,
+      wordpress: (U, T, H, ins) => `WordPress needs an SMTP plugin (WP Mail SMTP, FluentSMTP or Post SMTP).
+Choose "Other SMTP" / "Generic SMTP" and enter:
+
+  SMTP Host        ${H}
+  Encryption       TLS (STARTTLS)
+  SMTP Port        587
+  Authentication   On
+  Username         ${U}
+  Password         YOUR_PASSWORD
+  From Email       ${U}   (force this From address)
+${ins ? `
+The server still uses a self-signed certificate, so the plugin may refuse to connect.
+Get the free certificate in the Domains tab first, then try again.
+` : ''}
+Or put it in wp-config.php (WP Mail SMTP reads these constants):
+
+define( 'WPMS_ON', true );
+define( 'WPMS_MAILER', 'smtp' );
+define( 'WPMS_SMTP_HOST', '${H}' );
+define( 'WPMS_SMTP_PORT', 587 );
+define( 'WPMS_SSL', 'tls' );
+define( 'WPMS_SMTP_AUTH', true );
+define( 'WPMS_SMTP_USER', '${U}' );
+define( 'WPMS_SMTP_PASS', 'YOUR_PASSWORD' );
+define( 'WPMS_MAIL_FROM', '${U}' );`,
+    };
+    const snip = (l) => {
+      const U = from, T = 'someone@example.com';
+      if (EX[l]) return EX[l](U, T, H, insecure);
+      if (l === 'curl') return `# 1. Write the message (plain text or HTML) to a file
+cat > mail.txt <<'EOF'
+From: Your Name <${U}>
+To: ${T}
+Subject: Hello from my server
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<h1>Hello</h1>
+<p>This is <b>bold</b> and this is <i>italic</i>.</p>
+EOF
+
+# 2. Send it (STARTTLS on port 587)
+curl --ssl-reqd${insecure ? ' --insecure' : ''} \\
+  --url 'smtp://${H}:587' \\
+  --user '${U}:YOUR_PASSWORD' \\
+  --mail-from '${U}' \\
+  --mail-rcpt '${T}' \\
+  --upload-file mail.txt`;
+      if (l === 'python') return `import smtplib, ssl
+from email.message import EmailMessage
+
+msg = EmailMessage()
+msg["From"] = "Your Name <${U}>"
+msg["To"] = "${T}"
+msg["Subject"] = "Hello from my server"
+msg.set_content("Plain text version")                       # shown by apps that cannot show HTML
+msg.add_alternative("<h1>Hello</h1><p>This is <b>bold</b>.</p>", subtype="html")
+# Attachment:
+# with open("file.pdf", "rb") as f:
+#     msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename="file.pdf")
+
+ctx = ssl.create_default_context()
+${insecure ? 'ctx.check_hostname = False\nctx.verify_mode = ssl.CERT_NONE        # only while the server has a self-signed certificate\n' : ''}with smtplib.SMTP("${H}", 587) as s:
+    s.starttls(context=ctx)
+    s.login("${U}", "YOUR_PASSWORD")
+    s.send_message(msg)`;
+      if (l === 'node') return `// npm install nodemailer
+const nodemailer = require("nodemailer");
+
+const transport = nodemailer.createTransport({
+  host: "${H}",
+  port: 587,
+  secure: false,          // false = STARTTLS on 587
+  requireTLS: true,
+  auth: { user: "${U}", pass: "YOUR_PASSWORD" },${insecure ? '\n  tls: { rejectUnauthorized: false },   // only while the certificate is self-signed' : ''}
+});
+
+transport.sendMail({
+  from: '"Your Name" <${U}>',
+  to: "${T}",
+  subject: "Hello from my server",
+  text: "Plain text version",
+  html: "<h1>Hello</h1><p>This is <b>bold</b>.</p>",
+  // attachments: [{ path: "./file.pdf" }],
+}).then(console.log).catch(console.error);`;
+      if (l === 'php') return `<?php
+// composer require phpmailer/phpmailer
+use PHPMailer\\PHPMailer\\PHPMailer;
+require 'vendor/autoload.php';
+
+$m = new PHPMailer(true);
+$m->isSMTP();
+$m->Host       = '${H}';
+$m->Port       = 587;
+$m->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+$m->SMTPAuth   = true;
+$m->Username   = '${U}';
+$m->Password   = 'YOUR_PASSWORD';${insecure ? "\n// Only while the certificate is self-signed:\n$m->SMTPOptions = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];" : ''}
+
+$m->setFrom('${U}', 'Your Name');
+$m->addAddress('${T}');
+$m->isHTML(true);
+$m->Subject = 'Hello from my server';
+$m->Body    = '<h1>Hello</h1><p>This is <b>bold</b>.</p>';
+$m->AltBody = 'Plain text version';
+// $m->addAttachment('file.pdf');
+$m->send();`;
+      if (l === 'go') return `package main
+
+import (
+	"crypto/tls"
+	"net/smtp"
+	"strings"
+)
+
+func main() {
+	host := "${H}"
+	c, err := smtp.Dial(host + ":587")
+	if err != nil { panic(err) }
+	defer c.Close()
+	if err = c.StartTLS(&tls.Config{ServerName: host, InsecureSkipVerify: ${insecure ? 'true' : 'false'}}); err != nil { panic(err) }
+	if err = c.Auth(smtp.PlainAuth("", "${U}", "YOUR_PASSWORD", host)); err != nil { panic(err) }
+	c.Mail("${U}")
+	c.Rcpt("${T}")
+	w, _ := c.Data()
+	w.Write([]byte(strings.Join([]string{
+		"From: Your Name <${U}>",
+		"To: ${T}",
+		"Subject: Hello from my server",
+		"MIME-Version: 1.0",
+		"Content-Type: text/html; charset=utf-8",
+		"",
+		"<h1>Hello</h1><p>This is <b>bold</b>.</p>",
+	}, "\\r\\n")))
+	w.Close()
+	c.Quit()
+}`;
+      if (l === 'ruby') return `require "net/smtp"
+require "openssl"
+
+msg = <<~MSG
+  From: Your Name <${U}>
+  To: ${T}
+  Subject: Hello from my server
+  MIME-Version: 1.0
+  Content-Type: text/html; charset=utf-8
+
+  <h1>Hello</h1><p>This is <b>bold</b>.</p>
+MSG
+
+smtp = Net::SMTP.new("${H}", 587)
+${insecure ? 'ctx = OpenSSL::SSL::SSLContext.new\nctx.verify_mode = OpenSSL::SSL::VERIFY_NONE   # only while the certificate is self-signed\nsmtp.enable_starttls(ctx)' : 'smtp.enable_starttls'}
+smtp.start("localhost", "${U}", "YOUR_PASSWORD", :plain) do |s|
+  s.send_message(msg, "${U}", "${T}")
+end`;
+      return `# apt install swaks     (or: yum install swaks)
+swaks --server ${H} --port 587 --tls \\
+  --auth LOGIN --auth-user '${U}' --auth-password 'YOUR_PASSWORD' \\
+  --from '${U}' --to ${T} \\
+  --header 'Subject: Hello from my server' \\
+  --header 'Content-Type: text/html; charset=utf-8' \\
+  --body '<h1>Hello</h1><p>This is <b>bold</b>.</p>'`;
+    };
+    const cell = (a, b) => `<div style="display:flex;gap:.6rem;padding:.4rem 0;border-top:1px solid var(--border-subtle);"><span style="width:112px;flex-shrink:0;font-weight:700;color:var(--text-primary);">${a}</span><span class="selectable" style="min-width:0;word-break:break-word;">${b}</span></div>`;
+    body.innerHTML = `<div style="flex:1;overflow:auto;padding:.9rem 1.1rem;font-size:.8rem;">
+      <div style="color:var(--text-secondary);line-height:1.6;margin-bottom:.8rem;">Any program can send mail through your server over <b>SMTP</b>. This is the same login a phone mail app uses. There is no separate API: your code logs in to the server with a mailbox address and password, and the server signs the mail with your DKIM key and delivers it.</div>
+      <div style="display:flex;gap:1.2rem;flex-wrap:wrap;align-items:flex-start;">
+        <div style="flex:0 0 380px;min-width:300px;">
+          <div style="${HD}">Connection settings</div>
+          <div style="margin-top:.4rem;">
+            ${cell('Server', esc(H))}
+            ${cell('Port', '587 with STARTTLS (use this one)<br>465 with SSL/TLS also works')}
+            ${cell('User name', 'The full mailbox address')}
+            ${cell('Password', 'The mailbox password')}
+            ${cell('From address', 'The same mailbox address, so SPF, DKIM and DMARC line up')}
+            ${cell('Login type', 'PLAIN or LOGIN, after TLS')}
+          </div>
+          <div style="${HD}margin-top:1rem;">Fill the examples with</div>
+          <select id="kBox" ${inpM} style="margin-top:.35rem;">${boxes.length ? boxes.map((b) => `<option>${esc(b)}</option>`).join('') : '<option value="">No mailbox yet</option>'}</select>
+          <label style="display:flex;gap:.5rem;align-items:flex-start;margin-top:.7rem;cursor:pointer;line-height:1.45;"><input type="checkbox" id="kIns" checked style="margin-top:.2rem;"> <span>My server still uses the self-signed certificate. The examples then skip the certificate check. Untick this after you get the free certificate in the Domains tab.</span></label>
+          <div style="${HD}margin-top:1rem;">Before it works</div>
+          <ol style="margin:.4rem 0 0;padding-left:1.15rem;line-height:1.6;color:var(--text-secondary);">
+            <li>If your code runs on another machine, open TCP port 587 (and 465 if you use it) in the cloud firewall of this server.</li>
+            <li>Code running on this same server can use <code>127.0.0.1</code> as the server, with the certificate check skipped.</li>
+            <li>Send a mail to yourself first and check the Gmail spam folder. A new IP needs warming up, so start with a few mails a day.</li>
+          </ol>
+        </div>
+        <div style="flex:2 1 460px;min-width:320px;">
+          <div style="display:flex;gap:.35rem;flex-wrap:wrap;align-items:center;" id="kLangs"></div>
+          <div style="position:relative;margin-top:.6rem;">
+            <button class="btn btn-secondary btn-sm" id="kCopy" style="position:absolute;right:.5rem;top:.5rem;">Copy</button>
+            <pre id="kCode" style="margin:0;padding:.9rem 1rem;padding-right:4.5rem;border:1px solid var(--border-subtle);border-radius:8px;background:rgba(var(--shade),0.3);font-family:var(--font-mono);font-size:.75rem;line-height:1.55;overflow:auto;max-height:560px;white-space:pre;"></pre>
+          </div>
+          <div style="margin-top:.6rem;color:var(--text-muted);line-height:1.55;">Replace <code>YOUR_PASSWORD</code> and the recipient. HTML mail needs a plain text copy too, as in the Python, Node and PHP examples. Keep the password in an environment variable or secret store, not in the code.</div>
+        </div>
+      </div></div>`;
+    const draw = () => {
+      body.querySelector('#kLangs').innerHTML = LANGS.map(([k, t]) => `<button class="btn ${k === lang ? 'btn-primary' : 'btn-secondary'} btn-sm" data-l="${k}">${t}</button>`).join('');
+      body.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => { lang = b.dataset.l; draw(); });
+      body.querySelector('#kCode').textContent = snip(lang);
+    };
+    body.querySelector('#kBox').onchange = (e) => { from = e.target.value || from; draw(); };
+    body.querySelector('#kIns').onchange = (e) => { insecure = e.target.checked; draw(); };
+    body.querySelector('#kCopy').onclick = (e) => {
+      navigator.clipboard.writeText(snip(lang)).then(() => { e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy'; }, 1200); });
+    };
+    draw();
+  }
+
   function tabQueue(body) {
     body.innerHTML = `
       <div style="flex:1;overflow:auto;padding:.8rem;font-size:.76rem;display:flex;flex-direction:column;gap:.8rem;">
@@ -736,7 +1464,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       const r = await api('/queue', undefined, 'GET');
       const el = body.querySelector('#qList'); if (!el) return;
       if (!r.success) { el.textContent = r.error; return; }
-      el.innerHTML = r.queue.length ? r.queue.map((q) => `<div style="padding:.4rem 0;border-top:1px solid var(--border-subtle);display:flex;justify-content:space-between;gap:.5rem;"><div style="min-width:0;"><div style="color:var(--text-primary);">${esc(q.sender)} &rarr; ${esc(q.recipients.map((x) => x.to).join(', '))}</div><div style="color:var(--sm-signal);">${esc(q.recipients.map((x) => x.reason).filter(Boolean).join(' | '))}</div><div>${esc(q.id)} - ${fmtSize(q.size || 0)} - ${q.time ? new Date(q.time * 1000).toLocaleString() : ''}</div></div><button class="btn btn-secondary btn-xs" data-q="${esc(q.id)}">Delete</button></div>`).join('') : 'The queue is empty. Every message was handed over.';
+      el.innerHTML = r.queue.length ? r.queue.map((q) => `<div style="padding:.4rem 0;border-top:1px solid var(--border-subtle);display:flex;justify-content:space-between;gap:.5rem;"><div class="selectable" style="min-width:0;"><div style="color:var(--text-primary);">${esc(q.sender)} &rarr; ${esc(q.recipients.map((x) => x.to).join(', '))}</div><div style="color:var(--sm-signal);">${esc(q.recipients.map((x) => x.reason).filter(Boolean).join(' | '))}</div><div>${esc(q.id)} - ${fmtSize(q.size || 0)} - ${q.time ? new Date(q.time * 1000).toLocaleString() : ''}</div></div><button class="btn btn-secondary btn-xs" data-q="${esc(q.id)}">Delete</button></div>`).join('') : 'The queue is empty. Every message was handed over.';
       el.querySelectorAll('[data-q]').forEach((b) => b.onclick = async () => { await api('/queue/action', { action: 'delete', id: b.dataset.q }); loadQ(); });
     };
     const loadL = async () => {
@@ -763,7 +1491,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       const r = await busy(e && e.target, 'Checking...', () => api('/health', {}));
       if (!r.success) { out.textContent = r.error; return; }
       const col = { ok: 'var(--sm-ok)', warn: 'var(--text-secondary)', fail: 'var(--sm-signal)' }, lab = { ok: 'OK', warn: 'CHECK', fail: 'FIX' };
-      const item = (c) => `<div style="display:flex;gap:.6rem;padding:.4rem 0;border-top:1px solid var(--border-subtle);"><span style="color:${col[c.status]};font-weight:700;width:46px;flex-shrink:0;">${lab[c.status]}</span><div><div style="font-weight:600;">${esc(c.name)}</div><div style="color:var(--text-secondary);">${esc(c.detail)}</div>${c.status !== 'ok' && c.fix ? `<div style="color:var(--text-muted);margin-top:.15rem;">${esc(c.fix)}</div>` : ''}</div></div>`;
+      const item = (c) => `<div style="display:flex;gap:.6rem;padding:.4rem 0;border-top:1px solid var(--border-subtle);"><span style="color:${col[c.status]};font-weight:700;width:46px;flex-shrink:0;">${lab[c.status]}</span><div><div style="font-weight:600;">${esc(c.name)}</div><div class="selectable" style="color:var(--text-secondary);">${esc(c.detail)}</div>${c.status !== 'ok' && c.fix ? `<div class="selectable" style="color:var(--text-muted);margin-top:.15rem;">${esc(c.fix)}</div>` : ''}</div></div>`;
       out.style.color = '';
       out.innerHTML = r.groups.map((g) => {
         const bad = g.checks.filter((c) => c.status === 'fail').length;

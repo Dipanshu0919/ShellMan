@@ -49,6 +49,13 @@ Some providers block outbound port 25 (Azure for Students, Oracle, GCP and other
 - A relay set up with the earlier single-relay version is picked up automatically as the default relay.
 - Removing a mail domain also removes its relay.
 
+## Webmail
+The Mail tab shows a folder list with icons and unread counts, a message list with avatar, sender, subject, a short preview line and a paperclip for mails with attachments, and a reader with the sender, recipients and date.
+
+- **Attachments** appear as cards under the header. Images show a thumbnail. **Preview** opens images, PDF and text files (txt, csv, json, log and similar) in a viewer over the window. Use the arrow keys or the arrow buttons to move between files and Esc to close. Other file types (zip, office files) have **Download** only.
+- Previews are served as inline images, PDF or plain text only. HTML and other types are never rendered, so a malicious attachment cannot run script.
+- **Compose** has From, To, Cc/Bcc, Subject, attachment chips with remove buttons, and drag and drop of files onto the window.
+
 ### Send through another of your servers
 If you have a second server with outbound port 25 open, keep everything on this server (mailboxes, webmail, DKIM) and let the second server only deliver outgoing mail. In the **Sending** tab choose **Another one of my servers**, pick the server and a port (default 2587), and save.
 
@@ -62,3 +69,30 @@ If you have a second server with outbound port 25 open, keep everything on this 
 
 ## Health tab
 Checks are grouped. **This server** covers services, ports and the mail host A record. Each mail domain has its own group: its sending route (relay reachable, or port 25 out for direct sending) and its MX, SPF, DKIM and DMARC records. For a domain that sends through a relay, a missing SPF or DKIM record shows as CHECK, not FIX. **Server IP reputation** (reverse DNS and blocklists) appears only when at least one domain sends directly.
+
+
+## Send from code
+
+SMTP is the only way in. No separate API. Any program logs in to the mail server like a phone mail app does.
+
+Open Mail > "Send from code". Pick a mailbox. Snippets fill in with your host and address.
+
+Languages: curl, Python, Node.js, PHP, Go, Ruby, Java, C#/.NET, Rust, Perl, C/C++, Dart/Flutter, PowerShell, shell + cron (msmtp), swaks. Frameworks: Spring Boot, Django, Laravel, Rails, WordPress.
+
+| Setting | Value |
+| --- | --- |
+| Server | your mail host (for example `mail.example.com`) |
+| Port | 587 with STARTTLS (465 with SSL/TLS also works) |
+| User name | the full mailbox address |
+| Password | the mailbox password |
+| From | the same mailbox address |
+
+Notes:
+- Open TCP 587 (and 465) in the cloud firewall when the code runs on another machine.
+- Code on the same server can use `127.0.0.1`.
+- While the server uses the self-signed certificate, tick the checkbox so examples skip the certificate check. Untick it after a real certificate is issued.
+- Send a test mail to yourself first and check the spam folder. New IPs need warm-up.
+
+## Formatting in webmail
+
+The compose window has bold, italic, underline, lists, quote, link and clear. Mail with formatting goes out as HTML plus a plain-text copy. Mail without formatting stays plain text. Pasted text is inserted as plain text.

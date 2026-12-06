@@ -279,8 +279,41 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
             sock.onerror = () => setStatus('Error', 'disconnected');
           };
 
+          // Clipboard helpers (keyboard shortcuts and right-click menu share these)
+          const toast = (m, t) => { if (window.showToast) window.showToast(m, t || 'success'); };
+          const doCopy = async () => {
+            const sel = term.getSelection();
+            if (!sel) return;
+            try { await navigator.clipboard.writeText(sel); }
+            catch (_) {
+              const ta = document.createElement('textarea');
+              ta.value = sel; ta.style.cssText = 'position:fixed;opacity:0;';
+              document.body.appendChild(ta); ta.select();
+              try { document.execCommand('copy'); } catch (__) {}
+              ta.remove();
+            }
+            toast('Copied');
+          };
+          const doPaste = async () => {
+            try {
+              const t = await navigator.clipboard.readText();
+              if (t) term.paste(t);
+            } catch (_) { toast('Allow clipboard access in the browser to paste, or press Ctrl+V', 'error'); }
+            term.focus();
+          };
+          sess.doCopy = doCopy; sess.doPaste = doPaste;
+
           // Keyboard handler: traps Ctrl+C, Ctrl+V, Ctrl+S, Ctrl+D, Ctrl+Z, Ctrl+K
           term.attachCustomKeyEventHandler((e) => {
+            // Ctrl+Shift+C / Ctrl+Shift+V: copy and paste here. Stop the browser from opening DevTools.
+            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+              const k = e.key.toLowerCase();
+              if (k === 'c' || k === 'v') {
+                e.preventDefault(); e.stopPropagation();
+                if (e.type === 'keydown') (k === 'c' ? doCopy() : doPaste());
+                return false;
+              }
+            }
             if (e.ctrlKey && e.key.toLowerCase() === 'c' && term.hasSelection()) return true;
             if ((e.ctrlKey && e.key.toLowerCase() === 'v') || (e.shiftKey && e.key === 'Insert')) return true;
             if (e.ctrlKey && !e.altKey) {
@@ -307,7 +340,90 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
             }
           });
 
+          // Right-click menu
+          const closeMenu = () => {
+            if (sess.menuEl) { sess.menuEl.remove(); sess.menuEl = null; }
+            document.removeEventListener('mousedown', sess.menuOut, true);
+            document.removeEventListener('keydown', sess.menuKey, true);
+            window.removeEventListener('blur', closeMenu);
+          };
+          const ICO = {
+            copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+            paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1"></rect></svg>',
+            all: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"></rect></svg>',
+            clear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path></svg>',
+            reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"></path></svg>',
+            plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+            minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+            link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>',
+            folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>',
+            code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>'
+          };
+          const lineAt = (ev) => {
+            // The text of the terminal row under the mouse, to find a link or path there
+            try {
+              const rect = sess.screenEl.querySelector('.xterm-screen').getBoundingClientRect();
+              const row = Math.floor((ev.clientY - rect.top) / (rect.height / term.rows));
+              const ln = term.buffer.active.getLine(term.buffer.active.viewportY + row);
+              return ln ? ln.translateToString(true) : '';
+            } catch (_) { return ''; }
+          };
+          const screenCtxFn = (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            closeMenu();
+            const sel = term.getSelection();
+            const oneLine = sel.trim() && !/\n/.test(sel.trim()) ? sel.trim() : '';
+            const urlM = (oneLine.match(/^https?:\/\/\S+$/) || lineAt(ev).match(/https?:\/\/[^\s"'<>)]+/) || [])[0];
+            const pathM = oneLine && /^(\/|~\/|\.\.?\/)[^\s]*$/.test(oneLine) ? oneLine : '';
+            const items = [
+              ['copy', ICO.copy, 'Copy', 'Ctrl+Shift+C', !sel, () => doCopy()],
+              ['paste', ICO.paste, 'Paste', 'Ctrl+Shift+V', false, () => doPaste()],
+              ['all', ICO.all, 'Select All', '', false, () => term.selectAll()],
+              urlM ? ['url', ICO.link, 'Open Link in New Tab', '', false, () => window.open(urlM, '_blank', 'noopener')] : null,
+              urlM ? ['urlcopy', ICO.copy, 'Copy Link', '', false, () => navigator.clipboard.writeText(urlM).then(() => toast('Link copied'))] : null,
+              pathM ? ['path', ICO.folder, 'Open Path in File Manager', '', false, () => DesktopApps.launch('files', { path: pathM })] : null,
+              pathM ? ['pathcode', ICO.code, 'Open Path in Code Editor', '', false, () => DesktopApps.launch('code', { path: pathM })] : null,
+              'sep',
+              ['buf', ICO.copy, 'Copy All Output', '', false, () => {
+                const b = term.buffer.active, L = [];
+                for (let i = 0; i < b.length; i++) L.push(b.getLine(i).translateToString(true));
+                navigator.clipboard.writeText(L.join('\n').replace(/\s+$/, '')).then(() => toast('Terminal output copied'));
+              }],
+              ['clear', ICO.clear, 'Clear Screen', '', false, () => term.clear()],
+              ['reset', ICO.reset, 'Reset Terminal', '', false, () => term.reset()],
+              'sep',
+              ['fplus', ICO.plus, 'Bigger Text', '', false, () => { term.options.fontSize = Math.min(32, (term.options.fontSize || 14) + 1); fitActive(); }],
+              ['fminus', ICO.minus, 'Smaller Text', '', false, () => { term.options.fontSize = Math.max(8, (term.options.fontSize || 14) - 1); fitActive(); }],
+              'sep',
+              ['tab', ICO.plus, 'New Tab', '', false, () => createSession({ path: initialPath })],
+              ['reconnect', ICO.reset, 'Reconnect', '', false, () => {
+                if (sess.socket) { try { sess.socket.close(); } catch (_) {} }
+                term.reset(); sess.connect();
+              }]
+            ].filter(Boolean);
+            const m = document.createElement('div');
+            m.className = 'file-context-menu';
+            m.innerHTML = items.map((it) => it === 'sep' ? '<div class="file-context-separator"></div>'
+              : `<div class="file-context-item" data-k="${it[0]}" style="${it[4] ? 'opacity:.4;pointer-events:none;' : ''}">${it[1]}<span style="flex:1;">${it[2]}</span>${it[3] ? `<span style="color:var(--text-muted);font-size:.68rem;">${it[3]}</span>` : ''}</div>`).join('');
+            document.body.appendChild(m);
+            sess.menuEl = m;
+            const w = m.offsetWidth || 230, h = m.offsetHeight || 360;
+            m.style.left = Math.max(8, Math.min(ev.clientX, window.innerWidth - w - 8)) + 'px';
+            m.style.top = Math.max(8, Math.min(ev.clientY, window.innerHeight - h - 8)) + 'px';
+            items.forEach((it) => {
+              if (it === 'sep') return;
+              m.querySelector(`[data-k="${it[0]}"]`).onclick = () => { closeMenu(); it[5](); if (it[0] !== 'paste') term.focus(); };
+            });
+            sess.menuOut = (e2) => { if (sess.menuEl && !sess.menuEl.contains(e2.target)) closeMenu(); };
+            sess.menuKey = (e2) => { if (e2.key === 'Escape') { e2.stopPropagation(); closeMenu(); } };
+            document.addEventListener('mousedown', sess.menuOut, true);
+            document.addEventListener('keydown', sess.menuKey, true);
+            window.addEventListener('blur', closeMenu);
+          };
+          sess.screenEl.addEventListener('contextmenu', screenCtxFn, true);
+
           sess.destroy = () => {
+            closeMenu();
             window._shellmanTerminals.delete(term);
             clearInterval(sess.pingTimer); clearTimeout(sess.idleTimer);
             if (sess.socket) { try { sess.socket.close(); } catch (_) {} }
