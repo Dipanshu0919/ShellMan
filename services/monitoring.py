@@ -11,6 +11,7 @@ class SystemMonitor:
     """
     _metrics_cache: Dict[int, Dict[str, Any]] = {}
     _cache_lock = threading.Lock()
+    _sample_locks: Dict[int, Any] = {}
     CACHE_TTL = 1.2  # seconds
 
     @staticmethod
@@ -37,26 +38,34 @@ class SystemMonitor:
         if sid:
             with SystemMonitor._cache_lock:
                 cached = SystemMonitor._metrics_cache.get(sid)
-            if cached and time.time() - cached.get('timestamp', 0) <= max_age:
+            if cached and 'error' not in cached['data'] and time.time() - cached['timestamp'] <= max_age:
                 return cached['data']
         return SystemMonitor.get_quick_metrics(server, force=True)
 
     @staticmethod
     def get_quick_metrics(server, force: bool = False) -> Dict[str, Any]:
-        """
-        Gathers CPU, Memory, Swap, Disk, Uptime, and Load in a single ultra-fast SSH pipeline.
-        Uses /proc/stat for instantaneous CPU calculation (~100ms) instead of heavy 'top' scans.
-        Caches static OS/Kernel info to eliminate redundant command overhead.
-        Atomic 1.8s TTL cache keeps all client widgets and windows 100% synchronized.
-        """
+        """Share one in-flight metrics sample per server across dashboard and alerts."""
         server_id = getattr(server, 'id', None)
-        now = time.time()
-        if not force and server_id:
+        started = time.monotonic()
+        with SystemMonitor._cache_lock:
+            lock = SystemMonitor._sample_locks.setdefault(server_id, threading.Lock())
+        with lock:
             with SystemMonitor._cache_lock:
                 cached = SystemMonitor._metrics_cache.get(server_id)
-                if cached and (now - cached.get('timestamp', 0) < SystemMonitor.CACHE_TTL):
-                    return cached['data']
+            if cached and (cached['finished'] >= started or
+                           (not force and started - cached['finished'] < SystemMonitor.CACHE_TTL)):
+                return cached['data']
+            result = SystemMonitor._collect_quick_metrics(server, force)
+            with SystemMonitor._cache_lock:
+                SystemMonitor._metrics_cache[server_id] = {
+                    'timestamp': time.time(), 'finished': time.monotonic(), 'data': result,
+                }
+            return result
 
+    @staticmethod
+    def _collect_quick_metrics(server, force):
+        server_id = getattr(server, 'id', None)
+        now = time.time()
         need_os = force or not getattr(server, 'os_cache', None) or not getattr(server, 'kernel_cache', None)
 
         os_subcmd = ""
@@ -86,7 +95,7 @@ class SystemMonitor:
             + os_subcmd
         )
 
-        code, stdout, stderr = ssh_manager.execute(server, combined_script, timeout=6)
+        code, stdout, stderr = ssh_manager.execute(server, combined_script, timeout=6, use_lock=False, strict_timeout=True)
         if code != 0 and not stdout:
             return {"error": f"Failed to execute command: {stderr.strip()}"}
 
@@ -337,13 +346,6 @@ class SystemMonitor:
             'kernel': uname
         }
 
-        if server_id:
-            with SystemMonitor._cache_lock:
-                SystemMonitor._metrics_cache[server_id] = {
-                    'timestamp': now,
-                    'data': metrics_result
-                }
-
         return metrics_result
 
     @staticmethod
@@ -358,7 +360,7 @@ class SystemMonitor:
             "echo '---IPS---'; ip -br addr 2>/dev/null || ifconfig -a 2>/dev/null; "
             "echo '---PUBLIC_IP---'; curl -s --max-time 2 https://api.ipify.org 2>/dev/null || echo 'N/A'"
         )
-        _, stdout, _ = ssh_manager.execute(server, script, timeout=8)
+        _, stdout, _ = ssh_manager.execute_read(server, script, timeout=8)
 
         sections = {}
         curr_section = None
@@ -412,7 +414,7 @@ class SystemMonitor:
             "echo '---ACTIVE_CONNECTIONS---'; "
             "ss -tunap 2>/dev/null || netstat -tunap 2>/dev/null"
         )
-        _, stdout, _ = ssh_manager.execute(server, script, timeout=10)
+        _, stdout, _ = ssh_manager.execute_read(server, script, timeout=10)
 
         sections = {}
         curr_section = None

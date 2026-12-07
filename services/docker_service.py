@@ -26,7 +26,7 @@ class DockerService:
             "  echo 'STATUS:NOT_INSTALLED'; "
             "fi"
         )
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=12)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=12)
         lines = stdout.strip().splitlines()
         first_line = lines[0] if lines else ''
 
@@ -71,7 +71,7 @@ class DockerService:
     def list_containers(self, server) -> List[Dict[str, Any]]:
         """Lists all running and stopped containers with metadata."""
         cmd = "docker ps -a --format '{{json .}}'"
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=15)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=15)
         if exit_code != 0:
             logger.warning(f"docker ps returned code {exit_code}: {stderr}")
             return []
@@ -122,7 +122,7 @@ class DockerService:
     def get_container_stats(self, server) -> List[Dict[str, Any]]:
         """Retrieves non-streaming CPU, Memory, and Network I/O metrics for active containers."""
         cmd = "docker stats --no-stream --format '{{json .}}'"
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=12)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=12)
         if exit_code != 0:
             return []
 
@@ -182,7 +182,7 @@ class DockerService:
         clean_id = container_id.strip().replace('"', '').replace(';', '').replace('&', '')
         tail_num = max(10, min(1000, tail))
         cmd = f"docker logs --tail {tail_num} --timestamps {clean_id} 2>&1"
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=15)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=15)
         return {
             'success': True,
             'container_id': clean_id,
@@ -193,7 +193,7 @@ class DockerService:
     def list_compose_projects(self, server) -> List[Dict[str, Any]]:
         """Lists active Docker Compose projects."""
         cmd = "docker compose ls --format json 2>/dev/null || docker-compose ps --format json 2>/dev/null || true"
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=10)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=10)
         if not stdout.strip():
             return []
         try:

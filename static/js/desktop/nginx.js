@@ -583,10 +583,12 @@ DesktopAppsController.prototype.launchNginx = function (params = {}) {
             saveBtn.disabled = true;
             saveBtn.innerHTML = `<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;margin-right:4px;"></span>Validating &amp; Saving...`;
             try {
+              const expected = await reviewConfigSave(fetch, this.serverId, 'nginx', filename, content);
+              if (!expected) return;
               const resp = await fetch(`/api/servers/${this.serverId}/nginx/site/save`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ filename, content })
+                body: JSON.stringify({ filename, content, expected })
               });
               const res = await resp.json();
               outputBox.style.display = 'block';

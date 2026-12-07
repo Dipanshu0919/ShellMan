@@ -297,6 +297,7 @@ class DesktopAppsController {
         return this.launchOverview(params);
       case 'processes':
         return this.launchProcesses(params);
+      case 'jobs': return this.launchJobs(params);
       case 'services':
         return this.launchServices(params);
       case 'logs':

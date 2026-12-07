@@ -32,6 +32,11 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
 
   const S = { st: null, tab: 'mail', account: '', folder: 'INBOX', folders: [], msgs: [], total: 0, page: 0, q: '', cur: null, sel: null, domain: '', dns: null };
 
+  const healthReports = new Map();
+  let healthDomain = '';
+  let healthMode = 'domain';
+  const delivery = { query: '', report: null, error: '', pending: false, generation: 0 };
+
   const style = 'height:100%;display:flex;flex-direction:column;background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-sans);overflow:hidden;position:relative;';
   let root;
   const winObj = WindowManager.createWindow({
@@ -152,7 +157,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
     tick();
   }
 
-  const TABS = [['mail', 'Mail'], ['domains', 'Domains'], ['mailboxes', 'Mailboxes'], ['sending', 'Sending'], ['code', 'Send from code'], ['queue', 'Queue & Logs'], ['health', 'Health']];
+  const TABS = [['mail', 'Mail'], ['domains', 'Domains'], ['mailboxes', 'Mailboxes'], ['sending', 'Sending'], ['code', 'Send from code'], ['queue', 'Queue & Logs'], ['delivery', 'Delivery'], ['health', 'Health']];
   function renderShell() {
     const st = S.st;
     const down = [['SMTP', st.run_postfix], ['IMAP', st.run_dovecot], ['DKIM', st.run_opendkim]].filter((x) => !x[1]).map((x) => x[0]);
@@ -165,7 +170,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
         </div>
         <div style="display:flex; align-items:center; gap:0.4rem;">${btn('mRestart', 'Restart services')}${btn('mStop', down.length === 3 ? 'Start services' : 'Stop services')}</div>
       </div>
-      <div style="padding:0.4rem 1rem; border-bottom:1px solid var(--border-subtle); background:rgba(var(--shade),0.1); display:flex; gap:0.35rem; flex-shrink:0;" id="mTabs">
+      <div style="padding:0.4rem 1rem; border-bottom:1px solid var(--border-subtle); background:rgba(var(--shade),0.1); display:flex; flex-wrap:wrap; gap:0.35rem; flex-shrink:0;" id="mTabs">
         ${TABS.map(([k, l]) => `<button class="btn btn-secondary btn-xs mail-tab-btn${S.tab === k ? ' active' : ''}" data-tab="${k}" style="font-size:.72rem;${S.tab === k ? 'font-weight:700;' : ''}">${l}</button>`).join('')}
       </div>
       <div id="mBody" style="flex:1;min-height:0;overflow:hidden;display:flex;"></div>`;
@@ -186,7 +191,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       load();
     };
     const body = root.querySelector('#mBody');
-    ({ mail: tabMail, domains: tabDomains, mailboxes: tabMailboxes, sending: tabSending, code: tabCode, queue: tabQueue, health: tabHealth })[S.tab](body);
+    ({ mail: tabMail, domains: tabDomains, mailboxes: tabMailboxes, sending: tabSending, code: tabCode, queue: tabQueue, delivery: tabDelivery, health: tabHealth })[S.tab](body);
   }
 
   // ---------------------------------------------------------------- web mail
@@ -244,6 +249,10 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       <div style="width:220px;border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;flex-shrink:0;">
         <div style="padding:.6rem;display:flex;flex-direction:column;gap:.5rem;">
           <select id="mAcct" ${inpM}>${S.st.mailboxes.map((m) => `<option ${m === S.account ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+          <div style="display:flex;gap:.35rem;flex-wrap:wrap;">
+            ${btn('mImportMail', 'Import mail')}${btn('mExportMail', 'Export mailbox')}
+            <input type="file" id="mImportFile" accept=".zip,.eml" hidden>
+          </div>
           <button class="btn btn-primary btn-sm" id="mCompose" style="display:flex;align-items:center;justify-content:center;gap:.4rem;font-size:.8rem;">${ic(IC.pen)} Compose</button>
         </div>
         <div id="mFolders" style="flex:1;overflow:auto;padding:0 .4rem .5rem;"></div>
@@ -259,11 +268,56 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       <div id="mReader" style="flex:1;min-width:0;display:flex;flex-direction:column;"></div>`;
     body.querySelector('#mAcct').onchange = (e) => { S.account = e.target.value; S.folder = 'INBOX'; S.page = 0; S.cur = null; S.sel = null; loadFolders(); loadList(); drawReader(); };
     body.querySelector('#mCompose').onclick = () => compose();
+    bindMailTransfer(body);
     body.querySelector('#mRefresh').onclick = () => { loadFolders(); loadList(); };
     body.querySelector('#mSearch').onkeydown = (e) => { if (e.key === 'Enter') { S.q = e.target.value.trim(); S.page = 0; loadList(); } };
     drawReader();
     loadFolders();
     loadList();
+  }
+
+  function bindMailTransfer(body) {
+    const input = body.querySelector('#mImportFile');
+    const importButton = body.querySelector('#mImportMail');
+    const exportButton = body.querySelector('#mExportMail');
+    importButton.onclick = () => input.click();
+    input.onchange = async () => {
+      const file = input.files[0];
+      input.value = '';
+      if (!file) return;
+      const { account, folder } = S;
+      const target = /\.eml$/i.test(file.name) ? `${folder} in ${account}` : account;
+      const confirmed = await DesktopModal.confirm({ title: 'Import mail',
+        message: `Import ${file.name} into ${target}? Imported messages are added alongside existing mail. Re-importing creates duplicates.`,
+        confirmText: 'Import' });
+      if (!confirmed) return;
+      const form = new FormData();
+      form.set('archive', file);
+      form.set('account', account);
+      form.set('folder', folder);
+      try {
+        await busy(importButton, 'Importing...', async () => {
+          const response = await fetch(base + '/web/import', { method: 'POST', body: form });
+          const result = await response.json();
+          if (!result.success) throw new Error(result.error || 'Import failed.');
+          if (S.tab === 'mail' && S.account === account) { loadFolders(); loadList(); }
+          DesktopModal.alert({ title: 'Import mail', message: `Imported ${result.imported} message(s) into ${account}.`, type: 'success' });
+        });
+      } catch (error) {
+        if (S.tab === 'mail' && S.account === account) { loadFolders(); loadList(); }
+        alertErr(error.message || 'Import failed.');
+      }
+    };
+    exportButton.onclick = () => {
+      const account = S.account;
+      const url = base + '/web/export?' + new URLSearchParams({ account });
+      // Let the browser download directly to disk, avoiding a large in-memory Blob.
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.click();
+    };
   }
 
   async function loadFolders() {
@@ -576,7 +630,7 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem;"><span style="${HD}">Domains</span>${btn('dAdd', 'Add domain', 'btn-primary')}</div>
         ${st.domains.length ? st.domains.map((d) => `<div data-d="${esc(d)}" style="padding:.4rem .5rem;border-radius:6px;font-size:.78rem;cursor:pointer;display:flex;justify-content:space-between;${d === S.domain ? 'background:rgba(var(--wash),0.1);font-weight:600;' : ''}"><span>${esc(d)}</span><span style="color:var(--text-muted);font-size:.7rem;">${st.mailboxes.filter((m) => m.endsWith('@' + d)).length} mailbox</span></div>`).join('') : '<div style="font-size:.76rem;color:var(--text-muted);">No domain yet.</div>'}
         <div style="margin-top:1rem;font-size:.72rem;color:var(--text-muted);"><span class="selectable">Host name: <b>${esc(st.hostname)}</b><br>Server IP: <b>${esc(st.ip || 'unknown')}</b></span></div>
-        <div style="margin-top:.7rem;">${btn('dCert', 'Get free TLS certificate')}</div>
+        <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.7rem;">${btn('dCert', 'Get free TLS certificate')}${btn('dHost', 'Change hostname')}${btn('dPrepHost', 'Prepare TLS for new hostname')}${btn('dForceHost', 'Force change hostname')}</div>
         <div style="font-size:.7rem;color:var(--text-muted);margin-top:.3rem;">Mail apps need a real certificate. Until then the server uses a self-signed one.</div>
       </div>
       <div id="dDetail" style="flex:1;overflow:auto;padding:.8rem;font-size:.78rem;"></div>`;
@@ -595,6 +649,96 @@ DesktopAppsController.prototype.launchMail = function (params = {}) {
       const r = await busy(body.querySelector('#dCert'), 'Working...', () => api('/cert', { method: 'standalone', email }));
       if (!r.success) return alertErr(r.error);
       DesktopModal.alert({ title: 'Certificate', message: r.message, type: 'success' });
+    };
+    const promptNewHostname = () => DesktopModal.prompt({
+      title: 'New mail hostname',
+      message: 'Keep the current DNS record. Point the new DNS-only hostname at the same VPS before continuing.',
+      placeholder: 'mail.example.com', confirmText: 'Continue',
+    });
+    body.querySelector('#dPrepHost').onclick = async (e) => {
+      const additional_hostname = await promptNewHostname();
+      if (!additional_hostname) return;
+      const email = await DesktopModal.prompt({
+        title: 'Prepare TLS for both hostnames',
+        message: 'Both names must point to this VPS and allow Let’s Encrypt validation on TCP port 80. If nginx or Apache is using port 80, ShellMan briefly stops it. Your hostname and mailbox settings won’t change. Enter an email for certificate notices:',
+        placeholder: 'you@example.com', confirmText: 'Prepare certificate',
+      });
+      if (!email) return;
+      const r = await busy(e.target, 'Preparing TLS...', () =>
+        api('/cert', { method: 'standalone', email, additional_hostname, old_hostname: st.hostname }));
+      if (!r.success) return alertErr(r.error);
+      DesktopModal.alert({ title: 'TLS ready', message: 'The certificate covers both hostnames. You can now use Change hostname.', type: 'success' });
+    };
+    body.querySelector('#dHost').onclick = async (e) => {
+      const hostname = await promptNewHostname();
+      if (!hostname) return;
+      const request = { hostname, old_hostname: st.hostname };
+      const checked = await busy(e.target, 'Checking...', () => api('/hostname/check', request));
+      if (!checked.success) return alertErr(checked.error);
+      const ok = await DesktopModal.confirm({
+        title: 'Change mail hostname?',
+        message: 'Change ' + checked.old_hostname + ' to ' + checked.hostname + ' on this VPS? Accounts, passwords, messages, aliases and sending relays stay in place. Keep the old DNS record for existing clients. ShellMan does not change DNS or reverse DNS automatically.',
+        confirmText: 'Change hostname',
+      });
+      if (!ok) return;
+      const r = await busy(e.target, 'Changing...', () => api('/hostname', request));
+      if (!r.success) return alertErr(r.error);
+      S.dns = null;
+      await load();
+      DesktopModal.alert({
+        title: 'Hostname changed',
+        message: 'The new hostname is ' + r.hostname + '. Keep ' + r.old_hostname + ' in DNS. Review MX and PTR as needed, then verify send and receive before moving any existing clients.',
+        type: 'success',
+      });
+    };
+    body.querySelector('#dForceHost').onclick = async event => {
+      const control = event.currentTarget;
+      const entered = await DesktopModal.prompt({
+        title: 'Force change mail hostname',
+        message: 'Use this when you cannot manage the old hostname. Enter a new hostname you control, with DNS-only address records pointing to this VPS.',
+        placeholder: 'mail.example.com', confirmText: 'Review DNS changes'
+      });
+      if (!entered) return;
+      const hostname = entered.trim().toLowerCase().replace(/\.$/, '');
+      const domains = st.domains.map(domain =>
+        `<li><strong>${esc(domain)}</strong> — Replace MX targets pointing to <code>${esc(st.hostname)}</code> with <code>${esc(hostname)}</code>, keeping their priority. Keep unrelated MX targets.</li>`).join('');
+      const ok = await DesktopModal.confirm({
+        title: 'Review DNS and client changes',
+        isDanger: true,
+        message: `<p>Mail routed to the old hostname can be delayed or bounce until MX changes propagate. Mail apps using the old hostname can fail to connect or get certificate errors. Existing mailboxes and addresses stay in place.</p>
+          <p><strong>New hostname</strong> — Publish DNS-only A and any working AAAA records for <code>${esc(hostname)}</code>. Let’s Encrypt must reach this VPS on TCP 80. ShellMan may briefly stop Nginx or Apache to issue the certificate.</p>
+          <p><strong>Receiving domains</strong></p>${domains ? `<ul>${domains}</ul>` : '<p>No domains are configured.</p>'}
+          <p><strong>Also check</strong> — Update the VPS PTR if this IP sends directly, and update any SPF mechanisms, autodiscovery records, MTA-STS policies or TLSA records that reference the old hostname. DKIM and DMARC records usually stay as they are. Update SMTP and IMAP settings in mail clients. ShellMan leaves DNS records for you to change.</p>`,
+        confirmText: 'Check new hostname'
+      });
+      if (!ok) return;
+      const request = { hostname, old_hostname: st.hostname, force: true };
+      const checked = await busy(control, 'Checking…', () => api('/hostname/check', request));
+      if (!checked.success) return alertErr(esc(checked.error));
+      if (checked.certificate_needed) {
+        const email = await DesktopModal.prompt({
+          title: 'Prepare TLS for the new hostname',
+          message: 'Enter an email for certificate notices. Preparing this certificate keeps the current mail endpoint active until you confirm the cutover.',
+          placeholder: 'you@example.com', confirmText: 'Prepare TLS'
+        });
+        if (!email) return;
+        const cert = await busy(control, 'Preparing TLS…', () => api('/cert', {
+          method: 'standalone', email, old_hostname: st.hostname, additional_hostname: hostname, force: true
+        }));
+        if (!cert.success) return alertErr(esc(cert.error));
+      }
+      const apply = await DesktopModal.confirm({
+        title: 'Force hostname cutover?',
+        message: `Switch mail TLS and Postfix from <strong>${esc(st.hostname)}</strong> to <strong>${esc(hostname)}</strong> now? Complete the DNS and client changes you reviewed so mail can reach the new hostname.`,
+        isDanger: true, confirmText: 'Force change hostname'
+      });
+      if (!apply) return;
+      const result = await busy(control, 'Changing…', () => api('/hostname', request));
+      if (!result.success) return alertErr(esc(result.error));
+      S.dns = null;
+      await load();
+      DesktopModal.alert({ title: 'Hostname changed', type: 'success',
+        message: `Mail now uses <strong>${esc(result.hostname)}</strong>. Verify the updated MX records and test incoming mail and SMTP/IMAP client connections.` });
     };
     const det = body.querySelector('#dDetail');
     if (!S.domain || !st.domains.includes(S.domain)) { det.innerHTML = '<div style="color:var(--text-muted);">Pick a domain to see the DNS records it needs.</div>'; return; }
@@ -1458,7 +1602,7 @@ swaks --server ${H} --port 587 --tls \\
     body.innerHTML = `
       <div style="flex:1;overflow:auto;padding:.8rem;font-size:.76rem;display:flex;flex-direction:column;gap:.8rem;">
         <div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem;"><span style="${HD}">Outgoing queue</span><span style="display:flex;gap:.3rem;">${btn('qFlush', 'Retry all now')}${btn('qClear', 'Delete all')}${btn('qReload', 'Refresh')}</span></div><div id="qList" style="color:var(--text-muted);">Loading...</div></div>
-        <div style="flex:1;display:flex;flex-direction:column;min-height:200px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem;"><span style="${HD}">Mail log</span>${btn('lReload', 'Refresh')}</div><pre id="lLog" style="flex:1;margin:0;overflow:auto;background:rgba(var(--shade),0.25);padding:.5rem;border-radius:6px;font-family:var(--font-mono);font-size:.68rem;white-space:pre-wrap;word-break:break-all;">Loading...</pre></div>
+        <div style="flex:1;display:flex;flex-direction:column;min-height:200px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem;"><span style="${HD}">Mail log</span><span>${btn('lCopy', 'Copy log')} ${btn('lReload', 'Refresh')}</span></div><pre id="lLog" style="flex:1;margin:0;overflow:auto;background:rgba(var(--shade),0.25);padding:.5rem;border-radius:6px;font-family:var(--font-mono);font-size:.68rem;white-space:pre-wrap;word-break:break-all;">Loading...</pre></div>
       </div>`;
     const loadQ = async () => {
       const r = await api('/queue', undefined, 'GET');
@@ -1467,10 +1611,32 @@ swaks --server ${H} --port 587 --tls \\
       el.innerHTML = r.queue.length ? r.queue.map((q) => `<div style="padding:.4rem 0;border-top:1px solid var(--border-subtle);display:flex;justify-content:space-between;gap:.5rem;"><div class="selectable" style="min-width:0;"><div style="color:var(--text-primary);">${esc(q.sender)} &rarr; ${esc(q.recipients.map((x) => x.to).join(', '))}</div><div style="color:var(--sm-signal);">${esc(q.recipients.map((x) => x.reason).filter(Boolean).join(' | '))}</div><div>${esc(q.id)} - ${fmtSize(q.size || 0)} - ${q.time ? new Date(q.time * 1000).toLocaleString() : ''}</div></div><button class="btn btn-secondary btn-xs" data-q="${esc(q.id)}">Delete</button></div>`).join('') : 'The queue is empty. Every message was handed over.';
       el.querySelectorAll('[data-q]').forEach((b) => b.onclick = async () => { await api('/queue/action', { action: 'delete', id: b.dataset.q }); loadQ(); });
     };
+    const copyLog = body.querySelector('#lCopy');
+    copyLog.disabled = true;
+    copyLog.onclick = async () => {
+      const log = body.querySelector('#lLog');
+      try {
+        await navigator.clipboard.writeText(log.textContent);
+      } catch (_) {
+        const range = document.createRange();
+        range.selectNodeContents(log);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        if (!document.execCommand('copy')) {
+          copyLog.textContent = 'Press Ctrl/Cmd+C';
+          return;
+        }
+        selection.removeAllRanges();
+      }
+      copyLog.textContent = 'Copied';
+      setTimeout(() => { copyLog.textContent = 'Copy log'; }, 1400);
+    };
     const loadL = async () => {
       const r = await api('/logs?lines=300', undefined, 'GET');
       const el = body.querySelector('#lLog'); if (!el) return;
       el.textContent = r.success ? (r.log || 'The log is empty.') : r.error;
+      copyLog.disabled = !r.success || !r.log;
       el.scrollTop = el.scrollHeight;
     };
     body.querySelector('#qReload').onclick = loadQ;
@@ -1483,27 +1649,171 @@ swaks --server ${H} --port 587 --tls \\
     loadQ(); loadL();
   }
 
+  // ---------------------------------------------------------------- message delivery
+  function tabDelivery(body) {
+    body.innerHTML = `<section class="mail-delivery">
+      <form class="mail-delivery-search">
+        <label><span class="form-label">Recipient address or Postfix queue ID</span>
+          <input type="search" class="form-control" value="${esc(delivery.query)}"
+            placeholder="name@example.com or 4AF3901BC2" maxlength="254" required autocomplete="off" spellcheck="false">
+        </label>
+        <button type="submit" class="btn btn-primary btn-sm">Search delivery</button>
+      </form>
+      <p class="mail-delivery-scope">Search recent Postfix logs on this server. A delivered result means the receiving server or local transport accepted the message.</p>
+      <div id="mailDeliveryResults" aria-busy="false"></div>
+    </section>`;
+    const form = body.querySelector('form');
+    const input = form.querySelector('input');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const query = input.value.trim();
+      if (!query) return;
+      const current = ++delivery.generation;
+      Object.assign(delivery, { query, report: null, error: '', pending: true });
+      paintDelivery();
+      try {
+        const report = await api('/delivery?q=' + encodeURIComponent(query));
+        if (current !== delivery.generation) return;
+        if (report.success) delivery.report = report;
+        else delivery.error = report.error || 'Could not read the delivery log.';
+      } catch (_) {
+        if (current === delivery.generation) delivery.error = 'Could not read the delivery log. Try again.';
+      } finally {
+        if (current === delivery.generation) {
+          delivery.pending = false;
+          paintDelivery();
+        }
+      }
+    };
+    paintDelivery();
+  }
+
+  function paintDelivery() {
+    const results = root.querySelector('#mailDeliveryResults');
+    if (!results) return;
+    results.setAttribute('aria-busy', String(delivery.pending));
+    if (!delivery.report) {
+      results.innerHTML = delivery.pending ? '<p role="status">Searching recent logs…</p>'
+        : delivery.error ? `<p role="alert" class="mail-delivery-error">${esc(delivery.error)}</p>` : '';
+      return;
+    }
+    const report = delivery.report;
+    const labels = {accepted: 'Accepted into queue', deferred: 'Deferred', delivered: 'Delivered',
+      bounced: 'Bounced', rejected: 'Rejected before queueing', discarded: 'Discarded'};
+    const label = event => labels[event.state] || event.state;
+    const matches = report.items.length < report.matches
+      ? `Showing ${report.items.length} of ${report.matches} results`
+      : `${report.matches} ${report.matches === 1 ? 'result' : 'results'}`;
+    results.innerHTML = `
+      <p role="status" class="mail-delivery-scope">${esc(matches)} for <strong>${esc(delivery.query)}</strong>
+        · ${esc(report.lines.toLocaleString())} recent log lines checked in ${esc(report.source)}</p>
+      ${!report.items.length ? '<p>No matching delivery events in the available log. Check the address or queue ID. Older entries may be outside the retained logs or search limit.</p>' : ''}
+      ${report.items.map(item => `
+        <article class="mail-delivery-result">
+          <header>
+            <div><strong>${esc(item.recipient || item.queue_id)}</strong>
+              <div class="mail-delivery-scope">${item.queue_id ? `Queue <code>${esc(item.queue_id)}</code>` : 'No queue ID'}
+                ${item.sender ? ` · From ${esc(item.sender)}` : ''}</div>
+            </div>
+            <span class="badge" data-delivery-state="${esc(item.latest.state)}">${esc(label(item.latest))}</span>
+          </header>
+          ${item.latest.reason ? `<p>${esc(item.latest.reason)}</p>` : ''}
+          <ol class="mail-delivery-events">
+            ${item.events.map(e => `<li><strong>${esc(label(e))}</strong>
+              ${e.time ? `<span class="mail-delivery-scope">${esc(e.time)}</span>` : ''}
+              ${e.index !== item.latest.index && e.reason ? `<div>${esc(e.reason)}</div>` : ''}
+            </li>`).join('')}
+          </ol>
+          ${item.event_count > item.events.length ? `<p class="mail-delivery-scope">Showing ${item.events.length} of ${item.event_count} events.</p>` : ''}
+          <details><summary>View matching log lines</summary><pre tabindex="0" aria-label="Matching Postfix log lines">${esc(item.events.map(e => e.log).join('\n'))}</pre></details>
+        </article>`).join('')}`;
+  }
+
   // ---------------------------------------------------------------- health
   function tabHealth(body) {
-    body.innerHTML = `<div style="flex:1;overflow:auto;padding:.8rem;font-size:.78rem;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem;"><span style="${HD}">Can this server send and receive mail?</span>${btn('hRun', 'Run checks', 'btn-primary')}</div><div id="hOut" style="color:var(--text-muted);">Press Run checks. It tests the server, then each domain separately: its sending route (relay or direct) and its DNS records. Reverse DNS and blocklists are checked only when a domain sends directly.</div></div>`;
-    const run = async (e) => {
-      const out = body.querySelector('#hOut'); out.textContent = 'Checking...';
-      const r = await busy(e && e.target, 'Checking...', () => api('/health', {}));
-      if (!r.success) { out.textContent = r.error; return; }
-      const col = { ok: 'var(--sm-ok)', warn: 'var(--text-secondary)', fail: 'var(--sm-signal)' }, lab = { ok: 'OK', warn: 'CHECK', fail: 'FIX' };
+    const domains = S.st.domains;
+    if (!domains.includes(healthDomain)) healthDomain = domains[0] || '';
+    const domain = healthDomain;
+    const ports = healthMode === 'ports';
+    const key = ports ? '@ports' : domain;
+    const report = healthReports.get(key) || {};
+    body.innerHTML = `<div style="flex:1;overflow:auto;padding:.8rem;font-size:.78rem;">
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;margin-bottom:.6rem;">
+        <label for="hMode">Check</label>
+        <select id="hMode" class="form-control" style="width:auto;">
+          <option value="domain">Domain health</option><option value="ports">Mail ports</option>
+        </select>
+        ${ports ? '' : domains.length ? `<label for="hDomain">Domain</label><select id="hDomain" class="form-control" style="width:auto;max-width:100%;">
+          ${domains.map(d => `<option value="${esc(d)}"${d === domain ? ' selected' : ''}>${esc(d)}</option>`).join('')}
+        </select>` : '<span>Server health</span>'}
+        ${btn('hRun', report.pending ? 'Checking...' : 'Run checks', 'btn-primary')}
+      </div><div role="status" id="hStatus"></div><div id="hOut"></div></div>`;
+    const mode = body.querySelector('#hMode');
+    mode.value = healthMode;
+    mode.onchange = () => { healthMode = mode.value; tabHealth(body); };
+    const selector = body.querySelector('#hDomain');
+    if (selector) selector.onchange = () => { healthDomain = selector.value; tabHealth(body); };
+    const status = body.querySelector('#hStatus');
+    const messages = [];
+    if (report.checkedAt) messages.push('Last checked ' + report.checkedAt.toLocaleString() + '.');
+    if (report.pending) messages.push('Checking...');
+    else if (report.error) messages.push(report.error);
+    else if (!report.groups) messages.push(ports ? 'Test inbound and outbound mail ports for this VPS.' : domain ? 'Run checks for this domain and its mail server.' : 'Run checks for this mail server.');
+    status.textContent = messages.join(' ');
+    if (report.groups) {
+      const out = body.querySelector('#hOut');
+      const col = { pending: 'var(--text-muted)', ok: 'var(--sm-ok)', warn: 'var(--text-secondary)', fail: 'var(--sm-signal)' }, lab = { pending: '…', ok: 'OK', warn: 'CHECK', fail: 'FIX' };
       const item = (c) => `<div style="display:flex;gap:.6rem;padding:.4rem 0;border-top:1px solid var(--border-subtle);"><span style="color:${col[c.status]};font-weight:700;width:46px;flex-shrink:0;">${lab[c.status]}</span><div><div style="font-weight:600;">${esc(c.name)}</div><div class="selectable" style="color:var(--text-secondary);">${esc(c.detail)}</div>${c.status !== 'ok' && c.fix ? `<div class="selectable" style="color:var(--text-muted);margin-top:.15rem;">${esc(c.fix)}</div>` : ''}</div></div>`;
-      out.style.color = '';
-      out.innerHTML = r.groups.map((g) => {
+      out.innerHTML = report.groups.map((g) => {
         const bad = g.checks.filter((c) => c.status === 'fail').length;
         const chk = g.checks.filter((c) => c.status === 'warn').length;
-        const sum = !g.checks.length ? '' : (bad ? `<span style="color:var(--sm-signal);font-weight:700;">${bad} to fix</span>` : (chk ? `<span style="color:var(--text-secondary);font-weight:700;">${chk} to check</span>` : '<span style="color:var(--sm-ok);font-weight:700;">All OK</span>'));
+        const pending = g.checks.filter(c => c.status === 'pending').length;
+        const sum = pending ? `${g.checks.length - pending} / ${g.checks.length} checked` : !g.checks.length ? '' : (bad ? `<span style="color:var(--sm-signal);font-weight:700;">${bad} to fix</span>` : (chk ? `<span style="color:var(--text-secondary);font-weight:700;">${chk} to check</span>` : '<span style="color:var(--sm-ok);font-weight:700;">All OK</span>'));
         return `<div style="margin-bottom:1rem;border:1px solid var(--border-subtle);border-radius:8px;padding:.6rem .8rem;">
           <div style="display:flex;justify-content:space-between;gap:.6rem;align-items:baseline;"><span style="${HD}">${esc(g.title)}</span>${sum}</div>
           <div style="color:var(--text-muted);margin:.2rem 0 .3rem;">${esc(g.sub || '')}</div>
           ${g.checks.map(item).join('')}</div>`;
       }).join('');
+    }
+    const run = body.querySelector('#hRun');
+    run.disabled = !!report.pending;
+    run.onclick = async () => {
+      if (report.pending) return;
+      healthReports.set(key, report);
+      report.pending = true;
+      report.error = '';
+      tabHealth(body);
+      const refreshReport = () => {
+        const currentBody = root.querySelector('#mBody');
+        if (currentBody && S.tab === 'health' && (healthMode === 'ports' ? '@ports' : healthDomain) === key) tabHealth(currentBody);
+      };
+      try {
+        const result = ports ? await api('/health/ports/plan') : await api('/health', domain ? { domain } : {});
+        if (!result.success) throw new Error(result.error || 'Health checks failed.');
+        report.groups = result.groups;
+        if (ports) {
+          report.checkedAt = null;
+          refreshReport();
+          await Promise.all(report.groups.flatMap(group => group.checks.map(async check => {
+            try {
+              const response = await api(`/health/ports/${group.direction}/${check.port}`, {});
+              if (!response.success) throw new Error(response.error || 'Probe unavailable.');
+              Object.assign(check, response.check);
+            } catch (error) {
+              check.status = 'warn';
+              check.detail = error.message || 'Probe unavailable.';
+            }
+            refreshReport();
+          })));
+        }
+        report.checkedAt = new Date();
+      } catch (error) {
+        report.error = error.message || 'Health checks failed.';
+      } finally {
+        report.pending = false;
+        refreshReport();
+      }
     };
-    body.querySelector('#hRun').onclick = run;
   }
 
   return winObj;

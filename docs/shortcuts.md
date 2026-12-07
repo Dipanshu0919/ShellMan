@@ -15,7 +15,12 @@
 | <kbd>Enter</kbd> | Open selected item (File Manager) |
 | <kbd>Backspace</kbd> / <kbd>Alt</kbd> + <kbd>←</kbd> | Go back (File Manager) |
 | <kbd>Alt</kbd> + <kbd>↑</kbd> | Go to parent folder (File Manager) |
-| <kbd>Ctrl</kbd> / <kbd>Shift</kbd> + Click | Multi-select (File Manager) |
+| Esc | Clear the File Manager selection |
+| Ctrl/Cmd + F | Focus the current folder’s file filter |
+| Ctrl/Cmd + A | Select all visible files and folders in list or grid view. In a text field, select text. |
+| Ctrl/Cmd + click | Toggle one item in the selection |
+| Shift + click | Select the range from the last clicked item in the displayed sort order |
+| Ctrl/Cmd + Shift + click | Add the range to the current selection |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | Piped directly to remote terminal (`SIGINT`) |
 | <kbd>Ctrl</kbd> + <kbd>D</kbd> | Piped directly to remote terminal (`EOF`) |
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Piped directly to remote terminal (`SIGTSTP`) |

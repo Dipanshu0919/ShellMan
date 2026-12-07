@@ -7,12 +7,14 @@ import threading
 import time
 import shlex
 import json
+import re
+import uuid
 from typing import List, Dict, Any, Tuple
 
 import logging
 import paramiko
 
-from services.ssh_manager import ssh_manager
+from services.ssh_manager import SSHReadBusy, ssh_manager
 from services.progress_tracker import ProgressTracker
 
 
@@ -46,7 +48,7 @@ class SFTPService:
             return hit[1]
         home, ttl = guess, 60
         try:
-            code, out, _ = ssh_manager.execute(server, 'cd ~ 2>/dev/null && pwd', timeout=10)
+            code, out, _ = ssh_manager.execute(server, 'cd ~ 2>/dev/null && pwd', timeout=5, use_lock=False, strict_timeout=True)
             line = (out or '').strip().splitlines()[-1].strip() if (out or '').strip() else ''
             if code == 0 and line.startswith('/') and '\x00' not in line:
                 home, ttl = os.path.normpath(line), 3600
@@ -156,7 +158,7 @@ class SFTPService:
         )
         quoted_path = shlex.quote(path)
         cmd = f"python3 -c {shlex.quote(py_script)} {quoted_path}"
-        code, stdout, _ = ssh_manager.execute(server, cmd, timeout=12)
+        code, stdout, _ = ssh_manager.execute(server, cmd, timeout=8, use_lock=False, strict_timeout=True)
         if code == 0 and stdout.strip():
             try:
                 data = json.loads(stdout.strip())
@@ -169,7 +171,7 @@ class SFTPService:
 
         # If python3 fails (or python3 is not available), fallback to standard POSIX ls
         ls_cmd = f"ls -la --time-style=+%Y-%m-%d\\ %H:%M:%S -- {quoted_path} 2>/dev/null || sudo -n ls -la --time-style=+%Y-%m-%d\\ %H:%M:%S -- {quoted_path} 2>/dev/null"
-        code, stdout, _ = ssh_manager.execute(server, ls_cmd, timeout=12)
+        code, stdout, _ = ssh_manager.execute(server, ls_cmd, timeout=8, use_lock=False, strict_timeout=True)
         if code == 0 and stdout.strip():
             items = []
             for line in stdout.strip().splitlines():
@@ -221,12 +223,8 @@ class SFTPService:
         path = cls._normalize_path(path, server)
         server_user = getattr(server, 'username', 'user') if server else 'user'
         try:
-            with ssh_manager.sftp_context(server) as sftp:
-                try:
-                    entries = sftp.listdir_attr(path)
-                except Exception as e:
-                    logger.warning(f"SFTP listdir_attr failed on {path}: {e}, falling back to SSH shell")
-                    return cls._list_dir_via_ssh(server, path)
+            with ssh_manager.browse_sftp(server) as sftp:
+                entries = sftp.listdir_attr(path)
 
                 items = []
                 for attr in entries:
@@ -268,16 +266,22 @@ class SFTPService:
                     'parent_path': parent_path,
                     'items': items
                 }
+        except SSHReadBusy as e:
+            return False, e
         except Exception as e:
-            logger.warning(f"SFTP context failed for {path}: {e}, falling back to SSH shell")
-            return cls._list_dir_via_ssh(server, path)
+            logger.warning(f"SFTP listing failed for {path}: {e}, falling back to SSH shell")
+            try:
+                with ssh_manager.file_read_slot(server):
+                    return cls._list_dir_via_ssh(server, path)
+            except SSHReadBusy as busy:
+                return False, busy
 
     @classmethod
     def stat_item(cls, server, path: str) -> Tuple[bool, Any]:
         path = cls._normalize_path(path, server)
         server_user = getattr(server, 'username', 'user') if server else 'user'
         try:
-            with ssh_manager.sftp_context(server) as sftp:
+            with ssh_manager.browse_sftp(server) as sftp:
                 attr = sftp.stat(path)
                 is_dir = stat.S_ISDIR(attr.st_mode)
                 is_link = stat.S_ISLNK(attr.st_mode)
@@ -442,7 +446,7 @@ class SFTPService:
 
         total_size = cls._get_remote_size(server, clean_paths)
         if task_id:
-            ProgressTracker.create_task(task_id, f"Moving {len(paths)} items", total_size)
+            ProgressTracker.create_task(task_id, f"Moving {len(paths)} items", total_size, server_id=server.id, cancellable=True)
 
         quoted_dest = shlex.quote(dest_dir)
         quoted_sources = " ".join(shlex.quote(p) for p in clean_paths)
@@ -473,7 +477,7 @@ class SFTPService:
 
         total_size = cls._get_remote_size(server, clean_paths)
         if task_id:
-            ProgressTracker.create_task(task_id, f"Copying {len(paths)} items", total_size)
+            ProgressTracker.create_task(task_id, f"Copying {len(paths)} items", total_size, server_id=server.id, cancellable=True)
 
         quoted_dest = shlex.quote(dest_dir)
         quoted_sources = " ".join(shlex.quote(p) for p in clean_paths)
@@ -710,6 +714,75 @@ class SFTPService:
         return True, {'gitignore_files': used, 'gitignore_rules': len(git_ex),
                       'skipped_negations': skipped, 'flagged': flagged}
 
+    @staticmethod
+    def _run_archive(server, command, task_id, label):
+        background = task_id and (ProgressTracker.get(task_id) or {}).get('background')
+        if task_id and not background:
+            ProgressTracker.create_task(task_id, label, server_id=server.id, cancellable=True)
+        buffers = {True: b'', False: b''}
+        tar_total = re.compile(rb'Total bytes written: (\d+).*')
+
+        def progress(chunk, stderr):
+            lines = (buffers[stderr] + chunk).split(b'\n')
+            buffers[stderr] = lines.pop()[-4096:]
+            for line in lines:
+                tar = re.fullmatch(rb'tar: SHELLMAN_TAR:(\d+)', line.strip())
+                if tar:
+                    ProgressTracker.update(task_id, int(tar[1]) * 10240)
+                    continue
+                written = tar_total.fullmatch(line.strip())
+                if written:
+                    actual = int(written[1])
+                    ProgressTracker.update(task_id, actual, actual)
+                    continue
+                custom = re.fullmatch(rb'SHELLMAN_ARCHIVE:(\d+):(\d+)', line.strip())
+                if custom:
+                    ProgressTracker.update(task_id, int(custom[1]), int(custom[2]))
+                    continue
+                parts = re.match(rb'^\[ *([0-9.]+)([KMGT]?) */ *([0-9.]+)([KMGT]?) *\]', line)
+                if parts:
+                    def size(value, unit):
+                        return int(float(value) * (1024 ** b' KMGT'.index(unit or b' ')))
+                    done = size(parts[1], parts[2])
+                    ProgressTracker.update(task_id, done, done + size(parts[3], parts[4]))
+
+        def cancel(client):
+            stdin, stdout, stderr = client.exec_command(ssh_manager.kill_script(marker), timeout=5)
+            try:
+                deadline = time.monotonic() + 5
+                while not stdout.channel.exit_status_ready() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+            finally:
+                stdout.channel.close()
+                stdin.close()
+                stdout.close()
+                stderr.close()
+
+        marker = uuid.uuid4().hex
+        try:
+            with ssh_manager.archive_slot(server):
+                code, out, err = ssh_manager.execute(
+                    server, ssh_manager.mark_command(
+                        'if command -v ionice >/dev/null && ionice -c3 true 2>/dev/null; then '
+                        'ionice -c3 nice -n 10 sh -c ' + shlex.quote(command) +
+                        '; else nice -n 10 sh -c ' + shlex.quote(command) + '; fi; result=$?; exit "$result"', marker),
+                    timeout=6 * 3600,
+                    use_lock=False, strict_timeout=True,
+                    cancel_check=(lambda: ProgressTracker.is_cancelled(task_id)) if task_id else None,
+                    on_cancel=cancel, on_output=progress if task_id else None)
+        except SSHReadBusy as exc:
+            code, out, err = -1, '', str(exc)
+        if task_id and code == -2:
+            ProgressTracker.cancel_done(task_id)
+            ProgressTracker.clear_cancel(task_id)
+            return False, 'Cancelled'
+        error_lines = [line for line in (err or out).splitlines()
+                       if not line.startswith(('tar: SHELLMAN_TAR:', 'SHELLMAN_ARCHIVE:', 'Total bytes written:'))]
+        error = None if code == 0 else '\n'.join(error_lines[-20:]) or 'Archive operation failed.'
+        if task_id and not background:
+            ProgressTracker.complete(task_id, error=error)
+        return code == 0, error
+
     @classmethod
     def archive_multiple(cls, server, paths: List[str], dest_dir: str, archive_name: str, task_id: str = None,
                          exclude: List[str] = None, use_gitignore: bool = False) -> Tuple[bool, str]:
@@ -720,10 +793,11 @@ class SFTPService:
         if not archive_name or not archive_name.strip():
             archive_name = f"archive_{int(time.time())}.tar.gz"
         archive_name = archive_name.strip()
+        if not archive_name.endswith(('.zip', '.tar.gz', '.tgz', '.tar')):
+            archive_name += '.tar.gz'
         archive_path = os.path.normpath(os.path.join(dest_dir, archive_name))
-
-        if task_id:
-            ProgressTracker.create_task(task_id, f"Compressing into {archive_name}")
+        temp_dir = os.path.join(os.path.dirname(archive_path), '.shellman-archive-' + uuid.uuid4().hex)
+        temp_archive = os.path.join(temp_dir, archive_name.rsplit('/', 1)[-1])
 
         base_dir = os.path.dirname(clean_paths[0])
         sources = " ".join(shlex.quote(os.path.basename(p)) for p in clean_paths)
@@ -742,6 +816,9 @@ class SFTPService:
         arc_rel = os.path.relpath(archive_path, base_dir)
         if not arc_rel.startswith('..'):
             excludes.append(arc_rel)
+        temp_rel = os.path.relpath(temp_dir, base_dir)
+        if not temp_rel.startswith('../'):
+            excludes.append(temp_rel)
 
         tar_excl = " ".join(f"--exclude={shlex.quote(e)}" for e in excludes)
         zip_pats = []
@@ -754,9 +831,8 @@ class SFTPService:
         py_excl = json.dumps(excludes)
 
         if archive_name.endswith('.zip'):
-            # Real .zip only: use `zip` if installed, else a python3 zipfile script with DEFLATE
-            # (note: `python3 -m zipfile -c` stores files UNCOMPRESSED, so we don't use it).
-            qa = shlex.quote(archive_path)
+            # Count original bytes so the bar works for both small files and one large file.
+            qa = shlex.quote(temp_archive)
             py_zip = (
                 "import sys, os, zipfile, fnmatch, json\n"
                 f"EX = json.loads({py_excl!r})\n"
@@ -771,115 +847,162 @@ class SFTPService:
                 "                for i in range(j):\n"
                 "                    if fnmatch.fnmatchcase('/'.join(parts[i:j]), ex): return True\n"
                 "    return False\n"
-                "out = sys.argv[1]\n"
-                "with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as z:\n"
+                "import time, stat\n"
+                "def entries():\n"
                 "    for src in sys.argv[2:]:\n"
                 "        if skip(src): continue\n"
+                "        yield src\n"
                 "        if os.path.isdir(src) and not os.path.islink(src):\n"
-                "            z.write(src)\n"
                 "            for r, ds, fs in os.walk(src):\n"
                 "                ds[:] = [d for d in ds if not skip(os.path.join(r, d))]\n"
                 "                for n in ds + fs:\n"
-                "                    p = os.path.join(r, n)\n"
-                "                    if skip(p): continue\n"
-                "                    try:\n"
-                "                        z.write(p)\n"
-                "                    except OSError:\n"
-                "                        pass\n"
-                "        else:\n"
-                "            z.write(src)\n"
+                "                    path = os.path.join(r, n)\n"
+                "                    if not skip(path): yield path\n"
+                "items = []\n"
+                "for path in entries():\n"
+                "    info = zipfile.ZipInfo.from_file(path, strict_timestamps=False)\n"
+                "    if info.is_dir() or stat.S_ISREG(info.external_attr >> 16): items.append((path, info))\n"
+                "total = sum(info.file_size for _, info in items)\n"
+                "done = 0\n"
+                "last = 0\n"
+                "print(f'SHELLMAN_ARCHIVE:0:{total}', flush=True)\n"
+                "with zipfile.ZipFile(sys.argv[1], 'w', allowZip64=True) as z:\n"
+                "    for path, info in items:\n"
+                "        if info.is_dir():\n"
+                "            z.writestr(info, b'')\n"
+                "            continue\n"
+                "        info.compress_type = zipfile.ZIP_DEFLATED\n"
+                "        info._compresslevel = 1\n"
+                "        with open(path, 'rb') as source, z.open(info, 'w', force_zip64=info.file_size > 2**31-1) as target:\n"
+                "            while True:\n"
+                "                chunk = source.read(256 * 1024)\n"
+                "                if not chunk: break\n"
+                "                target.write(chunk)\n"
+                "                done += len(chunk)\n"
+                "                now = time.monotonic()\n"
+                "                if now - last >= 0.2:\n"
+                "                    print(f'SHELLMAN_ARCHIVE:{done}:{total}', flush=True)\n"
+                "                    last = now\n"
+                "print(f'SHELLMAN_ARCHIVE:{done}:{done}', flush=True)\n"
             )
             cmd = (
                 f"cd {shlex.quote(base_dir)} && rm -f {qa} && "
-                f"if command -v zip >/dev/null 2>&1; then zip -1qr {qa} {sources} {zip_excl}; "
-                f"elif command -v python3 >/dev/null 2>&1; then python3 -c {shlex.quote(py_zip)} {qa} {sources}; "
+                f"if command -v python3 >/dev/null 2>&1; then python3 -c {shlex.quote(py_zip)} {qa} {sources}; "
+                f"elif command -v zip >/dev/null 2>&1; then zip -1r -db {qa} {sources} {zip_excl}; "
                 f"else echo 'Cannot create .zip: install zip (sudo apt install zip) or python3, or choose .tar.gz' >&2; exit 127; fi"
             )
         else:
-            if not archive_name.endswith('.tar.gz') and not archive_name.endswith('.tgz') and not archive_name.endswith('.tar'):
-                archive_name += '.tar.gz'
-                archive_path += '.tar.gz'
-            cmd = f"cd {shlex.quote(base_dir)} && GZIP=-1 tar {'-cf' if archive_name.endswith('.tar') else '-czf'} {shlex.quote(archive_path)} {tar_excl} {sources}"
+            mode = '-cf' if archive_name.endswith('.tar') else '-czf'
+            tar_inputs = f"{tar_excl} -- {sources}"
+            measure = ""
+            if task_id:
+                # GNU tar's /dev/null pass accounts for headers, padding, hard links,
+                # and excludes without reading regular-file payloads.
+                measure = (
+                    f"total=$(LC_ALL=C tar --blocking-factor=20 --totals -cf /dev/null {tar_inputs} 2>&1) && "
+                    r"""total=$(printf '%s\n' "$total" | sed -n 's/^Total bytes written: \([0-9][0-9]*\).*/\1/p') && """
+                    r"""[ -n "$total" ] && printf 'SHELLMAN_ARCHIVE:0:%s\n' "$total"; """
+                )
+            cmd = (f"cd {shlex.quote(base_dir)} && ( {measure}LC_ALL=C GZIP=-1 tar --blocking-factor=20 "
+                   f"--totals --checkpoint=64 --checkpoint-action=echo=SHELLMAN_TAR:%u "
+                   f"{mode} {shlex.quote(temp_archive)} {tar_inputs} )")
 
-        # tar/zip report no progress; watch the output folder and report the size of the
-        # archive being written (real bytes, total unknown). zip writes to a temp file
-        # ("zi" + random) in the destination folder and renames it at the end, so watch for
-        # NEW files that either start with the archive name or look like a zip temp file.
-        stop_watch = threading.Event()
-        if task_id:
-            def _watch_archive():
-                base = os.path.basename(archive_path)
-                while not stop_watch.is_set():
-                    try:
-                        with ssh_manager.sftp_context(server) as w_sftp:
-                            best = 0
-                            for a in w_sftp.listdir_attr(dest_dir):
-                                n = a.filename
-                                is_target = (n == base)
-                                is_new_candidate = (n.startswith(base) or (n.startswith('zi') and len(n) <= 10))
-                                if (is_target or is_new_candidate) and not stat.S_ISDIR(a.st_mode):
-                                    best = max(best, a.st_size)
-                            if best:
-                                ProgressTracker.update(task_id, best)
-                    except Exception:
-                        pass
-                    stop_watch.wait(0.5)
-            threading.Thread(target=_watch_archive, daemon=True).start()
-
-        def _kill_remote(client):
-            # Stop the running tar/zip/python (its command line contains the archive path)
-            # and remove the half-written archive.
-            q = shlex.quote(archive_path)
-            client.exec_command(f"pkill -f -- {q}; sleep 0.3; rm -f {q}")
-
-        try:
-            code, out, err = ssh_manager.execute(
-                server, cmd, timeout=6 * 3600,
-                cancel_check=(lambda: ProgressTracker.is_cancelled(task_id)) if task_id else None,
-                on_cancel=_kill_remote)
-        finally:
-            stop_watch.set()
-
-        if task_id and ProgressTracker.is_cancelled(task_id):
-            ProgressTracker.clear_cancel(task_id)
-            ProgressTracker.cancel_done(task_id)
-            return False, "Cancelled"
-
-        if task_id:
-            if code == 0:
-                ProgressTracker.complete(task_id)
-            else:
-                ProgressTracker.complete(task_id, error=err or out or "Compression failed")
-
-        if code == 0:
-            n_ex = len(excludes) - (0 if arc_rel.startswith('..') else 1)
-            return True, f"Created archive: {archive_name}" + (f" ({n_ex} exclusion rule(s) applied)" if n_ex > 0 else "") + git_note
-        return False, err or out or "Failed to create archive"
+        tmp = shlex.quote(temp_dir)
+        cleanup = shlex.quote(f'rm -rf -- {tmp}')
+        command = (f"mkdir -- {tmp} && trap {cleanup} EXIT && trap 'exit 143' TERM HUP INT && "
+                   f"( {cmd} ) && mv -fT -- {shlex.quote(temp_archive)} {shlex.quote(archive_path)}")
+        ok, error = cls._run_archive(server, command, task_id, f'Compressing {archive_name}')
+        if not ok:
+            return False, error
+        return True, f"Created archive: {archive_name}" + git_note
 
     @classmethod
-    def extract_archive(cls, server, archive_path: str, dest_dir: str = None) -> Tuple[bool, str]:
+    def extract_archive(cls, server, archive_path: str, dest_dir: str = None, task_id: str = None) -> Tuple[bool, str]:
         archive_path = cls._normalize_path(archive_path, server)
-        if not dest_dir:
-            dest_dir = os.path.dirname(archive_path)
-        dest_dir = cls._normalize_path(dest_dir, server)
+        dest_dir = cls._normalize_path(dest_dir or os.path.dirname(archive_path), server)
+        source = shlex.quote(archive_path)
+        dest = shlex.quote(dest_dir)
+        lower = archive_path.lower()
+        if lower.endswith('.zip'):
+            # Copy each entry in chunks so even a single large file reports progress.
+            script = r"""
+import os, sys, time, zipfile
+from pathlib import Path, PurePosixPath
 
-        quoted_dest = shlex.quote(dest_dir)
-        quoted_archive = shlex.quote(archive_path)
+root = Path(sys.argv[2]).resolve()
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    entries = archive.infolist()
+    total = sum(info.file_size for info in entries if not info.is_dir())
+    done = 0
+    last = 0
+    print(f'SHELLMAN_ARCHIVE:0:{total}', flush=True)
+    for info in entries:
+        name = PurePosixPath(info.filename)
+        path = root.joinpath(*name.parts)
+        if name.is_absolute() or '..' in name.parts or os.path.commonpath((path.resolve(), root)) != str(root):
+            raise ValueError('ZIP entry is outside the destination folder.')
+        if info.is_dir():
+            path.mkdir(parents=True, exist_ok=True)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(info) as source, path.open('wb') as target:
+            while True:
+                chunk = source.read(256 * 1024)
+                if not chunk:
+                    break
+                target.write(chunk)
+                done += len(chunk)
+                now = time.monotonic()
+                if now - last >= 0.2:
+                    print(f'SHELLMAN_ARCHIVE:{done}:{total}', flush=True)
+                    last = now
+    print(f'SHELLMAN_ARCHIVE:{done}:{total}', flush=True)
+"""
+            cmd = (f"if command -v python3 >/dev/null 2>&1; then python3 -c {shlex.quote(script)} {source} {dest}; "
+                   f"else unzip -o {source} -d {dest}; fi")
+        elif lower.endswith(('.tar', '.tar.gz', '.tgz', '.gz')):
+            mode = '-xf' if lower.endswith('.tar') else '-xzf'
+            direct = (f"LC_ALL=C tar --blocking-factor=20 --checkpoint=64 --checkpoint-action=echo=SHELLMAN_TAR:%u "
+                      f"{mode} {source} -C {dest}")
+            if task_id:
+                meter = r"""
+import os, subprocess, sys, time
 
-        lower_path = archive_path.lower()
-        if lower_path.endswith('.zip'):
-            cmd = f"test -d {quoted_dest} || mkdir -p {quoted_dest}; (which unzip >/dev/null && unzip -q -o {quoted_archive} -d {quoted_dest}) || python3 -c \"import zipfile; zipfile.ZipFile('{archive_path}').extractall('{dest_dir}')\""
-        elif lower_path.endswith('.tar.gz') or lower_path.endswith('.tgz') or lower_path.endswith('.gz'):
-            cmd = f"test -d {quoted_dest} || mkdir -p {quoted_dest}; tar -xzf {quoted_archive} -C {quoted_dest}"
-        elif lower_path.endswith('.tar'):
-            cmd = f"test -d {quoted_dest} || mkdir -p {quoted_dest}; tar -xf {quoted_archive} -C {quoted_dest}"
+path, destination, mode = sys.argv[1:]
+with open(path, 'rb') as archive:
+    total = os.fstat(archive.fileno()).st_size
+    print(f'SHELLMAN_ARCHIVE:0:{total}', flush=True)
+    with subprocess.Popen(['tar', mode, '-', '-C', destination], stdin=subprocess.PIPE) as tar:
+        done = 0
+        last = 0
+        try:
+            with tar.stdin:
+                while True:
+                    chunk = archive.read(256 * 1024)
+                    if not chunk:
+                        break
+                    tar.stdin.write(chunk)
+                    done += len(chunk)
+                    now = time.monotonic()
+                    if now - last >= 0.2:
+                        print(f'SHELLMAN_ARCHIVE:{done}:{total}', flush=True)
+                        last = now
+        except BrokenPipeError:
+            # tar can stop reading when it reaches the archive end markers.
+            pass
+    if tar.returncode == 0:
+        print(f'SHELLMAN_ARCHIVE:{total}:{total}', flush=True)
+    sys.exit(tar.returncode)
+"""
+                cmd = (f"if command -v python3 >/dev/null 2>&1; then "
+                       f"python3 -c {shlex.quote(meter)} {source} {dest} {mode}; else {direct}; fi")
+            else:
+                cmd = direct
         else:
             return False, "Unsupported archive format (supports .zip, .tar.gz, .tgz, .tar, .gz)"
-
-        code, out, err = ssh_manager.execute(server, cmd, timeout=300)
-        if code == 0:
-            return True, f"Extracted {os.path.basename(archive_path)} to {dest_dir}"
-        return False, err or out or "Failed to extract archive"
+        ok, error = cls._run_archive(server, f"mkdir -p -- {dest} && ( {cmd} )", task_id,
+                                     f'Extracting {os.path.basename(archive_path)}')
+        return (True, f"Extracted {os.path.basename(archive_path)} to {dest_dir}") if ok else (False, error)
 
     @classmethod
     def _ensure_remote_dir(cls, server, sftp, dir_path: str):
@@ -928,6 +1051,20 @@ class SFTPService:
             pass
         return client.open_sftp(), True
 
+    @staticmethod
+    def _upload_size(stream):
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(0)
+        return size
+
+    @staticmethod
+    def _upload_progress(task_id, base, current):
+        if task_id:
+            if ProgressTracker.is_cancelled(task_id):
+                raise InterruptedError('Upload cancelled')
+            ProgressTracker.update(task_id, base + current)
+
     @classmethod
     def _upload_batch_via_tar(
         cls,
@@ -942,11 +1079,14 @@ class SFTPService:
         dest_dir = cls._normalize_path(dest_dir, server)
         total_files = len(files_data)
         uploaded_count = 0
+        sent_bytes = 0
         errors = []
 
         lock = ssh_manager._get_server_lock(server.id)
         with lock:
+            session = None
             try:
+                cls._upload_progress(task_id, 0, 0)
                 client = ssh_manager.get_client(server)
                 transport = client.get_transport()
                 if not transport or not transport.is_active():
@@ -968,19 +1108,25 @@ class SFTPService:
                             break
                         try:
                             clean_rel = rel_path.lstrip('/\\').replace('\\', '/')
-                            file_obj.seek(0, os.SEEK_END)
-                            sz = file_obj.tell()
-                            file_obj.seek(0)
+                            sz = cls._upload_size(file_obj)
 
                             ti = tarfile.TarInfo(name=clean_rel)
                             ti.size = sz
                             ti.mtime = int(time.time())
                             ti.mode = 0o644
 
-                            tar.addfile(ti, file_obj)
+                            class TrackedReader:
+                                def read(self, count):
+                                    nonlocal sent_bytes
+                                    data = file_obj.read(count)
+                                    sent_bytes += len(data)
+                                    cls._upload_progress(task_id, 0, sent_bytes)
+                                    return data
+
+                            tar.addfile(ti, TrackedReader() if task_id else file_obj)
                             uploaded_count += 1
-                            if task_id:
-                                ProgressTracker.update(task_id, uploaded_count, total_files)
+                        except InterruptedError:
+                            raise
                         except Exception as e:
                             errors.append(f"{rel_path}: {e}")
 
@@ -1002,6 +1148,8 @@ class SFTPService:
 
                 return True, uploaded_count, errors
 
+            except InterruptedError:
+                return False, uploaded_count, ['Cancelled']
             except Exception as e:
                 logger.warning(f"Tar stream failed ({e}), falling back to SFTP batch")
                 for _, f_obj in files_data:
@@ -1010,6 +1158,9 @@ class SFTPService:
                     except Exception:
                         pass
                 return cls._upload_batch_via_sftp(server, dest_dir, files_data, overwrite, task_id)
+            finally:
+                if session is not None:
+                    session.close()
 
     @classmethod
     def _upload_batch_via_sftp(
@@ -1021,8 +1172,8 @@ class SFTPService:
         task_id: str = None
     ) -> Tuple[bool, int, List[str]]:
         dest_dir = cls._normalize_path(dest_dir, server)
-        total_files = len(files_data)
         uploaded_count = 0
+        sent_bytes = 0
         errors = []
         known_dirs = {dest_dir}
 
@@ -1033,7 +1184,9 @@ class SFTPService:
                 except Exception:
                     cls._ensure_remote_dir(server, sftp, dest_dir)
 
+                cls._upload_progress(task_id, 0, 0)
                 for rel_path, file_obj in files_data:
+                    cls._upload_progress(task_id, sent_bytes, 0)
                     clean_rel = rel_path.lstrip('/\\')
                     target_path = os.path.normpath(os.path.join(dest_dir, clean_rel))
                     target_dir = os.path.dirname(target_path)
@@ -1061,17 +1214,18 @@ class SFTPService:
                             except Exception:
                                 pass
 
-                        file_obj.seek(0, os.SEEK_END)
-                        sz = file_obj.tell()
-                        file_obj.seek(0)
-
-                        sftp.putfo(file_obj, target_path, file_size=sz, confirm=False)
+                        sz = cls._upload_size(file_obj)
+                        callback = (lambda count, _: cls._upload_progress(task_id, sent_bytes, count)) if task_id else None
+                        sftp.putfo(file_obj, target_path, file_size=sz, callback=callback, confirm=False)
+                        sent_bytes += sz
                         uploaded_count += 1
-                        if task_id:
-                            ProgressTracker.update(task_id, uploaded_count, total_files)
+                    except InterruptedError:
+                        raise
                     except Exception as e:
                         errors.append(f"{clean_rel}: {str(e)}")
 
+        except InterruptedError:
+            return False, uploaded_count, ['Cancelled']
         except Exception as exc:
             errors.append(f"SFTP session failure: {str(exc)}")
 
@@ -1099,7 +1253,8 @@ class SFTPService:
             return True, 0, []
 
         if task_id:
-            ProgressTracker.create_task(task_id, f"Uploading {total_files} file(s)", total_files)
+            ProgressTracker.create_task(task_id, f"Uploading {total_files} file(s)",
+                                        sum(cls._upload_size(stream) for _, stream in files_data), server_id=server.id)
 
         # For batches or any upload with nested subdirectories, use ultra-fast SSH Tar pipeline
         has_subdirs = any('/' in rel.lstrip('/\\') or '\\' in rel for rel, _ in files_data)
@@ -1129,7 +1284,7 @@ class SFTPService:
             logger.info(f"[upload] drain {total_size/1e6:.1f} MB in {drain_s:.1f}s ({total_size/1e6/drain_s:.2f} MB/s)")
 
             if task_id:
-                ProgressTracker.create_task(task_id, f"Uploading {filename}", total_size)
+                ProgressTracker.create_task(task_id, f"Uploading {filename}", total_size, server_id=server.id)
 
             # Step 2: Background thread does the actual SFTP write.
             def _background_sftp_upload():

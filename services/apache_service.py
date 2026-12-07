@@ -54,8 +54,9 @@ def _sections(text: str) -> Dict[str, List[str]]:
     return out
 
 
-def _run(server, script: str, timeout: int = 20) -> Tuple[int, str, str]:
-    return ssh_manager.execute(server, PRE + script, timeout=timeout)
+def _run(server, script: str, timeout: int = 20, *, read=False) -> Tuple[int, str, str]:
+    execute = ssh_manager.execute_read if read else ssh_manager.execute
+    return execute(server, PRE + script, timeout=timeout)
 
 
 def parse_site(content: str) -> Dict[str, Any]:
@@ -117,7 +118,7 @@ echo "@@TEST@@"; ([ -n "$CTL" ] && $S $CTL configtest 2>&1) || true
 echo "@@CERTBOT@@"; (command -v certbot >/dev/null 2>&1 && certbot --version 2>&1 | head -n 1) || true
 echo "@@CERTBOT_APACHE@@"; (dpkg -s python3-certbot-apache >/dev/null 2>&1 && echo yes) || (rpm -q python3-certbot-apache >/dev/null 2>&1 && echo yes) || (snap list certbot >/dev/null 2>&1 && echo yes) || true
 '''
-        code, out, err = _run(server, script, timeout=15)
+        code, out, err = _run(server, script, timeout=15, read=True)
         s = _sections(out)
         flavor = ''.join(s.get('FLAVOR', [])).strip()
         ctl = ''.join(s.get('CTL', [])).strip()
@@ -154,7 +155,7 @@ elif [ "$FLAVOR" = rhel ]; then
   for f in "$CONF"/conf.d/*.conf "$CONF"/conf.d/*.conf.disabled; do [ -f "$f" ] || continue; n=$(basename "$f"); e=1; case "$n" in *.disabled) e=0; n=${n%.disabled};; esac; dump "$n" $e "$f"; done
 fi
 '''
-        code, out, err = _run(server, script, timeout=20)
+        code, out, err = _run(server, script, timeout=20, read=True)
         sites = []
         cur, buf = None, []
         for line in out.splitlines():
@@ -184,7 +185,7 @@ elif [ "$FLAVOR" = rhel ]; then
   for f in "$CONF"/conf.modules.d/*; do [ -f "$f" ] && echo "conf.modules.d|conf.modules.d/$(basename "$f")"; done
 fi
 '''
-        code, out, err = _run(server, script)
+        code, out, err = _run(server, script, read=True)
         files = []
         for line in out.splitlines():
             if '|' in line:
@@ -205,7 +206,7 @@ fi
         rel = cls.resolve_file(rel)
         if not rel:
             return False, 'That file is not inside the Apache configuration folder.'
-        code, out, err = _run(server, f'$S cat "$CONF"/{shlex.quote(rel)} 2>&1')
+        code, out, err = _run(server, f'$S cat "$CONF"/{shlex.quote(rel)} 2>&1', read=True)
         if code != 0:
             return False, (out or err).strip() or 'Could not read the file.'
         return True, out
@@ -222,11 +223,10 @@ fi
         script = f'''
 P="$CONF"/{q}
 BAK="/tmp/apache_bak_$(date +%s%N)"
-HAD=0; if $S test -f "$P"; then HAD=1; $S cp "$P" "$BAK"; fi
-echo '{b64}' | base64 -d | $S tee "$P" > /dev/null
+HAD=0; if $S test -f "$P"; then HAD=1; $S cp "$P" "$BAK" || exit 1; fi
+echo '{b64}' | base64 -d | $S tee "$P" > /dev/null || exit 1
 TEST=$($S $CTL configtest 2>&1)
-if echo "$TEST" | grep -q "Syntax OK"; then
-  {RELOAD} >/dev/null 2>&1
+if echo "$TEST" | grep -q "Syntax OK" && ( {RELOAD} ) >/dev/null 2>&1; then
   [ "$HAD" = 1 ] && rm -f "$BAK"
   echo "@@OK@@"; echo "$TEST"
 else
@@ -369,7 +369,7 @@ if [ "$FLAVOR" = debian ]; then
   for f in "$CONF"/mods-available/*.load; do [ -f "$f" ] || continue; n=$(basename "$f" .load); e=0; [ -e "$CONF/mods-enabled/$n.load" ] && e=1; echo "$n|$e"; done
 fi
 '''
-        code, out, err = _run(server, script, timeout=15)
+        code, out, err = _run(server, script, timeout=15, read=True)
         s = _sections(out)
         flavor = ''.join(s.get('FLAVOR', [])).strip()
         loaded = set()
@@ -446,7 +446,7 @@ echo "@@RC@@"; echo $RC
         script = r'''
 if [ -n "$LOGDIR" ]; then $S ls -1 "$LOGDIR" 2>/dev/null | grep -E '(\.log|_log)$' ; fi
 '''
-        code, out, err = _run(server, script)
+        code, out, err = _run(server, script, read=True)
         files = [l.strip() for l in out.splitlines() if SAFE_NAME_RE.match(l.strip())]
         files.sort(key=lambda f: (0 if f.startswith('error') else 1 if f.startswith('access') else 2, f))
         return {'success': True, 'files': files}
@@ -456,7 +456,7 @@ if [ -n "$LOGDIR" ]; then $S ls -1 "$LOGDIR" 2>/dev/null | grep -E '(\.log|_log)
         if not SAFE_NAME_RE.match(name or ''):
             return False, 'Invalid log file name.'
         lines = max(10, min(int(lines or 200), 2000))
-        code, out, err = _run(server, f'$S tail -n {lines} "$LOGDIR"/{shlex.quote(name)} 2>&1', timeout=15)
+        code, out, err = _run(server, f'$S tail -n {lines} "$LOGDIR"/{shlex.quote(name)} 2>&1', timeout=15, read=True)
         if code != 0:
             return False, (out or err).strip() or 'Could not read the log.'
         return True, out

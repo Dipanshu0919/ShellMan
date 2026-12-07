@@ -806,12 +806,15 @@ DesktopAppsController.prototype.launchServices = function (params = {}) {
         <div style="height:100%; display:flex; flex-direction:column; background:var(--bg-canvas);">
           <div style="height:36px; background:var(--bg-surface); border-bottom:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between; padding:0 0.75rem;">
             <input type="text" id="svcSearchInput" placeholder="Filter unit or description..." class="form-control" style="width:240px; padding:0.2rem 0.5rem; font-size:0.75rem;">
-            <button class="btn btn-secondary btn-sm" id="svcRefreshBtn">Refresh</button>
+            <div style="display:flex;gap:.35rem;">
+              ${window.DesktopConfig?.userRole === 'viewer' ? '' : '<button class="btn btn-primary btn-sm" id="svcCreateBtn">New service</button>'}
+              <button class="btn btn-secondary btn-sm" id="svcRefreshBtn">Refresh</button>
+            </div>
           </div>
           <div class="table-responsive" style="flex:1; overflow-y:auto;">
             <table class="table">
-              <thead><tr><th style="width:90px;">Status</th><th style="width:220px;">Unit Name</th><th>Description</th><th style="width:170px; text-align:right;">Actions</th></tr></thead>
-              <tbody id="svcTableBody"><tr><td colspan="4" style="text-align:center; padding:2rem; color:var(--text-muted);">Loading services...</td></tr></tbody>
+              <thead><tr><th style="width:90px;">Status</th><th style="width:220px;">Unit Name</th><th>Description</th><th title="Systemd cgroup memory usage">RAM</th><th style="width:170px; text-align:right;">Actions</th></tr></thead>
+              <tbody id="svcTableBody"><tr><td colspan="5" style="text-align:center; padding:2rem; color:var(--text-muted);">Loading services...</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -840,31 +843,92 @@ DesktopAppsController.prototype.launchServices = function (params = {}) {
               <td>
                 <span class="badge ${s.is_running ? 'badge-online' : 'badge-offline'}">
                   <span class="status-dot ${s.is_running ? 'connected' : 'disconnected'}"></span>
-                  ${s.active}
+                  ${escapeHtml(s.active)}
                 </span>
               </td>
-              <td><strong>${s.name}</strong></td>
-              <td style="color:var(--text-secondary); max-width:320px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${s.description}</td>
+              <td><strong>${escapeHtml(s.name)}</strong></td>
+              <td style="color:var(--text-secondary); max-width:320px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${escapeHtml(s.description)}</td>
+              <td style="white-space:nowrap;">${s.memory_bytes == null ? '—' : `${(s.memory_bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`}</td>
               <td style="text-align:right;">
                 ${s.is_running ? `
-                  <button class="btn btn-secondary btn-sm svc-act-btn" data-name="${s.name}" data-act="restart">Restart</button>
-                  <button class="btn btn-danger btn-sm svc-act-btn" data-name="${s.name}" data-act="stop">Stop</button>
+                  <button class="btn btn-secondary btn-sm svc-act-btn" data-name="${escapeHtml(s.name)}" data-act="restart">Restart</button>
+                  <button class="btn btn-danger btn-sm svc-act-btn" data-name="${escapeHtml(s.name)}" data-act="stop">Stop</button>
                 ` : `
-                  <button class="btn btn-primary btn-sm svc-act-btn" data-name="${s.name}" data-act="start">Start</button>
+                  <button class="btn btn-primary btn-sm svc-act-btn" data-name="${escapeHtml(s.name)}" data-act="start">Start</button>
                 `}
-                <button class="btn btn-ghost btn-sm" onclick="DesktopApps.launch('logs', {service: '${s.name}'})">Logs</button>
+                <button class="btn btn-ghost btn-sm" data-log="${escapeHtml(s.name)}">Logs</button>
               </td>
             </tr>
           `).join('');
         };
 
         tbody.onclick = (e) => {
+          const log = e.target.closest('[data-log]');
+          if (log) { DesktopApps.launch('logs', { service: log.dataset.log }); return; }
           const btn = e.target.closest('.svc-act-btn');
           if (btn) {
             const name = btn.dataset.name;
             const act = btn.dataset.act;
-            DesktopApps.svcAction(this.serverId, name, act);
+            DesktopApps.svcAction(this.serverId, name, act).then(fetchSvcs);
           }
+        };
+
+        const create = bodyEl.querySelector('#svcCreateBtn');
+        if (create) create.onclick = () => {
+          const overlay = document.createElement('div');
+          overlay.className = 'desktop-modal-backdrop';
+          overlay.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;background:rgba(var(--shade),.65);z-index:100020;';
+          overlay.innerHTML = `<form aria-label="New systemd service" class="file-modal-box" style="width:min(90vw,560px);max-width:none;max-height:90vh;overflow:auto;display:grid;gap:.65rem;padding:1rem;">
+            <strong>New systemd service</strong>
+            <label for="svcFilename">Service filename</label>
+            <input id="svcFilename" class="form-control" placeholder="my-app.service" required maxlength="129">
+            <label for="svcContent">Unit file</label>
+            <textarea id="svcContent" class="form-control" rows="11" required spellcheck="false"
+              style="font-family:var(--font-mono);">[Unit]
+Description=
+
+[Service]
+Type=simple
+ExecStart=
+
+[Install]
+WantedBy=multi-user.target</textarea>
+            <div role="status" style="white-space:pre-wrap;overflow:auto;max-height:110px;"></div>
+            <div style="display:flex;justify-content:flex-end;gap:.5rem;">
+              <button class="btn btn-secondary" type="button">Cancel</button>
+              <button class="btn btn-primary" type="submit">Validate and create</button>
+            </div>
+          </form>`;
+          document.body.appendChild(overlay);
+          const form = overlay.querySelector('form');
+          const name = form.querySelector('input');
+          const close = () => { overlay.remove(); create.focus(); };
+          form.querySelector('[type="button"]').onclick = close;
+          overlay.onkeydown = e => { if (e.key === 'Escape' && !form.querySelector('[type="submit"]').disabled) close(); };
+          name.focus();
+          form.onsubmit = async e => {
+            e.preventDefault();
+            const submit = form.querySelector('[type="submit"]');
+            const cancel = form.querySelector('[type="button"]');
+            const status = form.querySelector('[role="status"]');
+            submit.disabled = cancel.disabled = true;
+            status.textContent = 'Validating unit…';
+            try {
+              const response = await fetch(`/api/servers/${this.serverId}/services/create`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name.value.trim(), content: form.querySelector('textarea').value })
+              });
+              const result = await response.json();
+              if (!result.success) throw new Error(result.message || 'Could not create service.');
+              close();
+              fetchSvcs();
+              window.showToast?.(result.message, 'success');
+            } catch (error) {
+              status.textContent = error.message;
+            } finally {
+              submit.disabled = cancel.disabled = false;
+            }
+          };
         };
 
         input.oninput = () => render(svcs);
@@ -915,7 +979,7 @@ DesktopAppsController.prototype.launchLogs = function (params = {}) {
         <div style="height:100%; display:flex; flex-direction:column; background:var(--sm-inset);">
           <div style="background:var(--bg-system); border-bottom:1px solid var(--sm-line-strong); display:flex; align-items:center; justify-content:space-between; padding:0.4rem 0.75rem; flex-wrap:wrap; gap:0.45rem;">
             <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-              <input type="text" id="logUnitInput_${logWinId}" placeholder="Unit (e.g. nginx, sshd)" class="form-control" style="width:140px; padding:0.25rem 0.5rem; font-size:0.75rem;" value="${service}">
+              <input type="text" id="logUnitInput_${logWinId}" placeholder="Unit (e.g. nginx, sshd)" class="form-control" style="width:140px; padding:0.25rem 0.5rem; font-size:0.75rem;" value="${escapeHtml(service)}">
               <select id="logLinesSelect_${logWinId}" class="form-control" style="width:90px; padding:0.25rem 0.4rem; font-size:0.72rem;">
                 <option value="100">100 lines</option>
                 <option value="250" selected>250 lines</option>

@@ -9,6 +9,7 @@ import os
 import posixpath
 import queue
 import threading
+from services.progress_tracker import ProgressTracker
 import time
 import uuid
 
@@ -145,6 +146,7 @@ def _gc():
         for k in dead:
             s = _sessions.pop(k)
             s.close_all()
+            ProgressTracker.complete(k, error="Upload expired")
 
 
 def _clean_rel(rel: str) -> str:
@@ -176,6 +178,7 @@ def init(server, dest_dir, rel_path, size, chunk_size, overwrite=True):
     sess = _Session(server, target, size, chunk_size, overwrite)
     with _lock:
         _sessions[uid] = sess
+    ProgressTracker.create_task(uid, f"Uploading {rel_path}", size, server_id=server.id)
     return uid, sess.count
 
 
@@ -212,6 +215,10 @@ def write_chunk(uid, index, data: bytes):
                 s.made -= 1
     with s.lock:
         s.got.add(index)
+        done = len(s.got) * s.chunk_size
+        if s.count - 1 in s.got:
+            done -= s.count * s.chunk_size - s.size
+        ProgressTracker.update(uid, done, s.size)
 
 
 def finish(uid):
@@ -226,6 +233,7 @@ def finish(uid):
         raise UploadError(f'Size mismatch: expected {s.size}, got {got}')
     with _lock:
         _sessions.pop(uid, None)
+    ProgressTracker.complete(uid)
     return s.path, s.size
 
 
@@ -234,6 +242,7 @@ def abort(uid):
         s = _sessions.pop(uid, None)
     if not s:
         return
+    ProgressTracker.cancel_done(uid)
     s.close_all()
     try:
         with _Own(s.server) as o:

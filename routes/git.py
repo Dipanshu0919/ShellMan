@@ -7,6 +7,7 @@ from models.server import Server
 from models.git_deployment import GitDeployment
 from routes.auth_helpers import login_required
 from services.audit import audit
+from services.progress_tracker import ProgressTracker
 from services.ssh_manager import ssh_manager
 from security import client_ip, LoginThrottle
 
@@ -210,7 +211,14 @@ def pull_latest(server_id):
         post_cmd=post_cmd
     )
 
-    code, stdout, stderr = ssh_manager.execute(server, run_script, timeout=120)
+    job = ProgressTracker.generate_id()
+    ProgressTracker.create_task(job, 'Git deployment', server_id=server.id)
+    try:
+        code, stdout, stderr = ssh_manager.execute(server, run_script, timeout=120)
+    except Exception:
+        ProgressTracker.complete(job, error='Deployment connection failed.')
+        raise
+    ProgressTracker.complete(job, error=None if code == 0 else f'Deployment exited with code {code}. See deployment log.')
     full_output = (stdout + stderr).strip()
     success = (code == 0)
 
@@ -282,7 +290,14 @@ def trigger_webhook(token):
         post_cmd=dep.post_deploy_cmd
     )
 
-    code, stdout, stderr = ssh_manager.execute(server, run_script, timeout=120)
+    job = ProgressTracker.generate_id()
+    ProgressTracker.create_task(job, 'Git deployment', server_id=server.id)
+    try:
+        code, stdout, stderr = ssh_manager.execute(server, run_script, timeout=120)
+    except Exception:
+        ProgressTracker.complete(job, error='Deployment connection failed.')
+        raise
+    ProgressTracker.complete(job, error=None if code == 0 else f'Deployment exited with code {code}. See deployment log.')
     full_output = (stdout + stderr).strip()
     success = (code == 0)
 

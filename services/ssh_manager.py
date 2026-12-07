@@ -13,6 +13,10 @@ logger = logging.getLogger('shellman.ssh')
 # paramiko logs a full traceback for every failed banner read; the error is raised to us and handled, so silence the duplicate noise
 logging.getLogger('paramiko.transport').setLevel(logging.CRITICAL)
 
+class SSHReadBusy(RuntimeError):
+    pass
+
+
 class SSHConnectionManager:
     """
     Thread-safe connection manager for persistent & on-demand SSH clients.
@@ -29,6 +33,11 @@ class SSHConnectionManager:
                 cls._instance._clients: Dict[int, Tuple[paramiko.SSHClient, float]] = {}
                 cls._instance._client_lock = threading.Lock()
                 cls._instance._server_locks: Dict[int, threading.RLock] = {}
+                cls._instance._connect_locks = {}
+                cls._instance._sftp_locks = {}
+                cls._instance._file_read_slots = {}
+                cls._instance._probe_slots = {}
+                cls._instance._archive_slots = {}
                 cls._instance._sftp: Dict[int, Tuple[paramiko.SSHClient, paramiko.SFTPClient]] = {}
             return cls._instance
 
@@ -37,6 +46,64 @@ class SSHConnectionManager:
             if server_id not in self._server_locks:
                 self._server_locks[server_id] = threading.RLock()
             return self._server_locks[server_id]
+
+    def _connect_lock(self, server_id):
+        with self._client_lock:
+            return self._connect_locks.setdefault(server_id, threading.RLock())
+
+    @contextmanager
+    def file_read_slot(self, server):
+        with self._client_lock:
+            slots = self._file_read_slots.setdefault(server.id, threading.BoundedSemaphore(2))
+        if not slots.acquire(timeout=0.5):
+            raise SSHReadBusy('File browsing is busy on this server. Try again shortly.')
+        try:
+            yield
+        finally:
+            slots.release()
+
+    def execute_read(self, server, command, timeout=15):
+        """Bound status/log reads independently from file browsing and writes."""
+        with self._client_lock:
+            slots = self._probe_slots.setdefault(server.id, threading.BoundedSemaphore(2))
+        if not slots.acquire(timeout=1):
+            from flask import after_this_request, has_request_context, jsonify, request
+            if has_request_context() and request.method == 'GET':
+                @after_this_request
+                def busy_response(response):
+                    reply = jsonify(success=False, busy=True, error='Waiting for a status read slot.')
+                    reply.status_code = 503
+                    reply.headers['Retry-After'] = '1'
+                    reply.headers['X-ShellMan-Busy'] = 'status'
+                    return reply
+            return -1, "", "Server status reads are busy. Try again shortly."
+        try:
+            return self.execute(server, command, timeout=timeout, use_lock=False, strict_timeout=True)
+        finally:
+            slots.release()
+
+    @contextmanager
+    def archive_slot(self, server):
+        with self._client_lock:
+            slot = self._archive_slots.setdefault(server.id, threading.BoundedSemaphore(1))
+        if not slot.acquire(blocking=False):
+            raise SSHReadBusy('An archive operation is already running on this server.')
+        try:
+            yield
+        finally:
+            slot.release()
+
+    @contextmanager
+    def browse_sftp(self, server):
+        with self.file_read_slot(server):
+            transport = self.get_client(server).get_transport()
+            channel = transport.open_session(timeout=5)
+            try:
+                channel.settimeout(5)
+                channel.invoke_subsystem('sftp')
+                yield paramiko.SFTPClient(channel)
+            finally:
+                channel.close()
 
     # ── Host key pinning (trust on first use) ────────────────────────────────
     @staticmethod
@@ -212,26 +279,25 @@ class SSHConnectionManager:
 
     def get_client(self, server, force_new: bool = False) -> paramiko.SSHClient:
         """Retrieve an active SSH client or create a new one."""
-        with self._client_lock:
-            if not force_new and server.id in self._clients:
-                client, last_active = self._clients[server.id]
-                # Check transport liveness
-                transport = client.get_transport()
-                if transport and transport.is_active():
-                    self._clients[server.id] = (client, time.time())
-                    return client
-                else:
-                    try:
-                        client.close()
-                    except Exception:
-                        pass
-                    del self._clients[server.id]
-                    self._sftp.pop(server.id, None)
-
-            # Connect new
+        with self._connect_lock(server.id):
+            with self._client_lock:
+                entry = self._clients.get(server.id)
+                if entry and not force_new:
+                    client, _ = entry
+                    transport = client.get_transport()
+                    if transport and transport.is_active():
+                        self._clients[server.id] = (client, time.time())
+                        return client
+                self._clients.pop(server.id, None)
+                self._sftp.pop(server.id, None)
+            if entry:
+                try:
+                    entry[0].close()
+                except Exception:
+                    logger.debug('Error closing unused SSH connection', exc_info=True)
             client = self._create_client(server)
-            self._clients[server.id] = (client, time.time())
-            self._sftp.pop(server.id, None)
+            with self._client_lock:
+                self._clients[server.id] = (client, time.time())
             return client
 
     # A command can print gigabytes (cat of a big log, rsync -v of a huge tree). Keep the first part and drop the
@@ -261,35 +327,43 @@ class SSHConnectionManager:
         return bytes(buf)
 
     def _run_cmd(self, client: paramiko.SSHClient, command: str, timeout: int, get_pty: bool,
-                 cancel_check=None, on_cancel=None) -> Tuple[int, str, str]:
+                 cancel_check=None, on_cancel=None, strict_timeout=False, on_output=None) -> Tuple[int, str, str]:
         stdin, stdout, stderr = client.exec_command(command, timeout=timeout, get_pty=get_pty)
         try:
-            if cancel_check is not None:
-                # Cancellable mode: poll so a dismissed dialog can kill the remote job and
-                # release the per-server lock instead of blocking every other request.
+            if cancel_check is not None or strict_timeout or on_output is not None:
                 chan = stdout.channel
                 out_buf, err_buf = bytearray(), bytearray()
-                deadline = time.time() + max(timeout, 6 * 3600)
-                while not chan.exit_status_ready():
+                deadline = time.monotonic() + (timeout if strict_timeout else max(timeout, 6 * 3600))
+
+                def record(buf, chunk, is_stderr):
+                    self._append_capped(buf, chunk)
+                    if on_output:
+                        on_output(chunk, is_stderr)
+
+                while True:
+                    received = False
                     if chan.recv_ready():
-                        self._append_capped(out_buf, chan.recv(65536))
+                        record(out_buf, chan.recv(65536), False)
+                        received = True
                     if chan.recv_stderr_ready():
-                        self._append_capped(err_buf, chan.recv_stderr(65536))
-                    if cancel_check():
+                        record(err_buf, chan.recv_stderr(65536), True)
+                        received = True
+                    if (not received and chan.exit_status_ready() and (chan.eof_received or chan.closed)
+                            and not (chan.recv_ready() or chan.recv_stderr_ready())):
+                        break
+                    if cancel_check and cancel_check():
                         if on_cancel:
                             try: on_cancel(client)
                             except Exception: pass
                         return -2, "", "Cancelled"
-                    if time.time() > deadline:
+                    if time.monotonic() > deadline:
                         if on_cancel:
                             try: on_cancel(client)
                             except Exception: pass
                         return -1, "", "Command timed out"
-                    time.sleep(0.15)
-                exit_status = chan.recv_exit_status()
-                self._append_capped(out_buf, self._read_capped(stdout))
-                self._append_capped(err_buf, self._read_capped(stderr))
-                return exit_status, out_buf.decode('utf-8', errors='replace'), err_buf.decode('utf-8', errors='replace')
+                    if not received:
+                        time.sleep(0.1)
+                return chan.recv_exit_status(), out_buf.decode('utf-8', errors='replace'), err_buf.decode('utf-8', errors='replace')
             exit_status = stdout.channel.recv_exit_status()
             out_bytes = self._read_capped(stdout)
             err_bytes = self._read_capped(stderr)
@@ -344,7 +418,7 @@ class SSHConnectionManager:
         )
 
     def execute(self, server, command: str, timeout: int = 15, get_pty: bool = False,
-                cancel_check=None, on_cancel=None, use_lock: bool = True) -> Tuple[int, str, str]:
+                cancel_check=None, on_cancel=None, use_lock: bool = True, strict_timeout=False, on_output=None) -> Tuple[int, str, str]:
         """
         Executes a command safely over SSH with channel lifecycle cleanup and concurrency locking.
         Cancellable: when the browser sends X-Request-Id and later calls /api/tasks/<id>/cancel
@@ -368,6 +442,8 @@ class SSHConnectionManager:
                 kill = self.kill_script(rid)
                 on_cancel = lambda client: client.exec_command(kill)
 
+        if cancel_check and cancel_check():
+            return -2, "", "Cancelled"
         lock = self._get_server_lock(server.id) if use_lock else None
         if lock is None:
             pass
@@ -382,14 +458,13 @@ class SSHConnectionManager:
             try:
                 client = self.get_client(server)
                 try:
-                    return self._run_cmd(client, command, timeout, get_pty, cancel_check, on_cancel)
-                except Exception as e:
-                    # If error might be due to stale connection, retry once with a fresh client
-                    logger.warning(f"SSH exec error for server {server.id}, retrying with new connection: {e}")
-                    self.disconnect(server.id)
-                    time.sleep(0.5)
-                    client = self.get_client(server, force_new=True)
-                    return self._run_cmd(client, command, timeout, get_pty, cancel_check, on_cancel)
+                    return self._run_cmd(client, command, timeout, get_pty, cancel_check, on_cancel, strict_timeout, on_output)
+                except Exception:
+                    transport = client.get_transport()
+                    if transport and transport.is_active():
+                        raise
+                    client = self.get_client(server)
+                    return self._run_cmd(client, command, timeout, get_pty, cancel_check, on_cancel, strict_timeout, on_output)
             except Exception as e:
                 logger.error(f"SSH command execution failed completely for server {server.id}: {e}")
                 return -1, "", f"SSH Connection / Execution Error: {str(e)}"
@@ -465,53 +540,39 @@ class SSHConnectionManager:
         """Cleanly closes and purges any cached SFTP session for a server."""
         with self._client_lock:
             entry = self._sftp.pop(server_id, None)
-            if entry:
-                _, cached_sftp = entry
-                try:
-                    cached_sftp.close()
-                except Exception:
-                    pass
+        if entry:
+            try:
+                entry[1].close()
+            except Exception:
+                logger.debug('Error closing cached SFTP channel', exc_info=True)
 
     def open_sftp(self, server, force_new: bool = False) -> Tuple[paramiko.SSHClient, paramiko.SFTPClient]:
         """
         Returns the pooled client plus ONE shared SFTP session per server.
         Thread-safe: validated channel health and sets non-hanging timeouts.
         """
-        client = self.get_client(server)
         with self._client_lock:
-            if force_new:
-                self._sftp.pop(server.id, None)
-
-            entry = self._sftp.get(server.id)
+            lock = self._sftp_locks.setdefault(server.id, threading.Lock())
+        with lock:
+            client = self.get_client(server)
+            with self._client_lock:
+                entry = self._sftp.get(server.id)
             if entry:
                 cached_client, cached_sftp = entry
-                try:
-                    channel = cached_sftp.sock
-                    alive = (
-                        cached_client is client
-                        and channel is not None
-                        and not channel.closed
-                        and channel.get_transport() is not None
-                        and channel.get_transport().is_active()
-                    )
-                except Exception:
-                    alive = False
-                if alive:
+                channel = cached_sftp.sock
+                if (not force_new and cached_client is client and not channel.closed
+                        and channel.get_transport().is_active()):
                     return client, cached_sftp
-                try:
-                    cached_sftp.close()
-                except Exception:
-                    pass
-                self._sftp.pop(server.id, None)
-
+                self.close_sftp(server.id)
             sftp = client.open_sftp()
-            try:
-                if sftp.get_channel():
-                    sftp.get_channel().settimeout(12.0)
-            except Exception:
-                pass
-            self._sftp[server.id] = (client, sftp)
-            return client, sftp
+            sftp.get_channel().settimeout(12)
+            with self._client_lock:
+                current = self._clients.get(server.id)
+                if current and current[0] is client:
+                    self._sftp[server.id] = (client, sftp)
+                    return client, sftp
+            sftp.close()
+            raise RuntimeError('SSH connection changed while opening SFTP. Try again.')
 
     @contextmanager
     def sftp_context(self, server):
@@ -532,14 +593,15 @@ class SSHConnectionManager:
                 raise
 
     def disconnect(self, server_id: int):
-        with self._client_lock:
-            self._sftp.pop(server_id, None)
-            if server_id in self._clients:
-                client, _ = self._clients.pop(server_id)
+        with self._connect_lock(server_id):
+            with self._client_lock:
+                self._sftp.pop(server_id, None)
+                entry = self._clients.pop(server_id, None)
+            if entry:
                 try:
-                    client.close()
+                    entry[0].close()
                 except Exception:
-                    pass
+                    logger.debug('Error closing unused SSH connection', exc_info=True)
 
     def test_connection(self, server) -> Tuple[bool, str]:
         try:

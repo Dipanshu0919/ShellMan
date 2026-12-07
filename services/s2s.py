@@ -546,6 +546,6 @@ class Transfer:
 def start(src, dst, paths, dest_dir, task_id, overwrite=True):
     """Begin a transfer in the background; progress goes to ProgressTracker under `task_id`."""
     xfer = Transfer(src, dst, paths, dest_dir, task_id, overwrite)
-    ProgressTracker.create_task(task_id, f'{src.name} -> {dst.name}', 0)
+    ProgressTracker.create_task(task_id, f'{src.name} -> {dst.name}', 0, server_id=src.id)
     threading.Thread(target=xfer.run, daemon=True, name='s2s-main').start()
     return xfer

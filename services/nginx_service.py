@@ -32,7 +32,7 @@ class NginxService:
             "echo '---CERTBOT_VER---'; (sudo -n certbot --version 2>&1 || sudo -n /snap/bin/certbot --version 2>&1 || sudo -n /usr/bin/certbot --version 2>&1 || certbot --version 2>&1) || true; "
             "echo '---NGINX_TEST---'; (sudo -n nginx -t 2>&1 || sudo -n /usr/sbin/nginx -t 2>&1 || nginx -t 2>&1 || /usr/sbin/nginx -t 2>&1) || true;"
         )
-        code, stdout, _ = ssh_manager.execute(server, probe_cmd, timeout=12)
+        code, stdout, _ = ssh_manager.execute_read(server, probe_cmd, timeout=12)
 
         sections = {}
         curr_key = None
@@ -209,7 +209,7 @@ results.sort(key=lambda s: (not s['enabled'], s['domain']))
 print(json.dumps(results))
 " 2>/dev/null || echo "[]"
 """
-        code, stdout, _ = ssh_manager.execute(server, script, timeout=12)
+        code, stdout, _ = ssh_manager.execute_read(server, script, timeout=12)
         import json
         try:
             sites = json.loads(stdout.strip() or "[]")
@@ -277,11 +277,11 @@ else
     echo "/etc/nginx/sites-available/{quoted_fn}"
 fi
 """
-            code, stdout, _ = ssh_manager.execute(server, check_script)
+            code, stdout, _ = ssh_manager.execute_read(server, check_script)
             path = stdout.strip() or f"/etc/nginx/sites-available/{res}"
 
         cmd = f'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH; sudo -n cat {shlex.quote(path)} 2>/dev/null || cat {shlex.quote(path)} 2>/dev/null'
-        code, stdout, stderr = ssh_manager.execute(server, cmd)
+        code, stdout, stderr = ssh_manager.execute_read(server, cmd)
         if code == 0:
             return True, stdout
         return False, f"Could not read config file '{path}': {stderr or 'File not found'}"
@@ -302,13 +302,17 @@ fi
             quoted_fn = shlex.quote(res)
             check_script = f"""
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
-if [ -f "/etc/nginx/conf.d/{quoted_fn}" ]; then
+if [ -f "/etc/nginx/sites-available/{quoted_fn}" ]; then
+    echo "/etc/nginx/sites-available/{quoted_fn}"
+elif [ -f "/etc/nginx/conf.d/{quoted_fn}" ]; then
     echo "/etc/nginx/conf.d/{quoted_fn}"
+elif [ -f "/etc/nginx/{quoted_fn}" ]; then
+    echo "/etc/nginx/{quoted_fn}"
 else
     echo "/etc/nginx/sites-available/{quoted_fn}"
 fi
 """
-            code, stdout, _ = ssh_manager.execute(server, check_script)
+            code, stdout, _ = ssh_manager.execute_read(server, check_script)
             path = stdout.strip() or f"/etc/nginx/sites-available/{res}"
 
         b64_content = base64.b64encode(content.encode('utf-8')).decode('ascii')
@@ -318,13 +322,12 @@ fi
         script = f"""
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 BAK="/tmp/nginx_bak_$(date +%s%N).conf"
-sudo -n cp {quoted_path} "$BAK" 2>/dev/null || true
+sudo -n cp {quoted_path} "$BAK" || exit 1
 
-echo '{b64_content}' | base64 -d | sudo -n tee {quoted_path} > /dev/null
+echo '{b64_content}' | base64 -d | sudo -n tee {quoted_path} > /dev/null || exit 1
 
 TEST_OUT=$(sudo -n nginx -t 2>&1 || sudo -n /usr/sbin/nginx -t 2>&1)
-if [ $? -eq 0 ]; then
-    sudo -n systemctl reload nginx 2>/dev/null || sudo -n nginx -s reload 2>/dev/null || sudo -n /usr/sbin/nginx -s reload 2>/dev/null || true
+if [ $? -eq 0 ] && (sudo -n systemctl reload nginx || sudo -n nginx -s reload || sudo -n /usr/sbin/nginx -s reload); then
     rm -f "$BAK" 2>/dev/null
     echo "SUCCESS"
     echo "$TEST_OUT"
@@ -664,7 +667,7 @@ sudo -n certbot renew --cert-name {quoted_cert} {force_flag} --non-interactive -
         Parse certbot certificates output into structured data.
         """
         cmd = "export PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH; sudo -n certbot certificates 2>/dev/null || certbot certificates 2>/dev/null"
-        code, stdout, _ = ssh_manager.execute(server, cmd, timeout=15)
+        code, stdout, _ = ssh_manager.execute_read(server, cmd, timeout=15)
         
         certs = []
         current = None

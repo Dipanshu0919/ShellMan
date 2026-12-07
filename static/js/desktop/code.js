@@ -205,6 +205,7 @@ DesktopAppsController.prototype.launchCode = function (params = {}) {
               <span id="wsRootLabel_${codeId}" style="font-family:var(--font-mono); font-size:0.74rem; color:var(--sm-accent); background:color-mix(in srgb, var(--sm-accent) 10%, transparent); padding:0.15rem 0.5rem; border-radius:var(--radius-xs);">~</span>
             </div>
             <div style="display:flex; align-items:center; gap:0.4rem;">
+              <button type="button" style="display:none" class="btn btn-secondary btn-sm" id="mdToggle_${codeId}" aria-pressed="false">Preview Markdown</button>
               <button class="btn btn-primary btn-sm" id="saveCodeBtn_${codeId}" title="Save File (Ctrl+S)">
                 <svg style="width:12px;height:12px;margin-right:3px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
                 Save
@@ -279,6 +280,7 @@ DesktopAppsController.prototype.launchCode = function (params = {}) {
               <div class="code-editor-viewport" id="editorViewport_${codeId}" style="flex:1; width:100%; height:100%; overflow:hidden; position:relative;">
                 <div id="monaco_${codeId}" style="width:100%; height:100%; overflow:hidden;"></div>
                 <div id="imgPane_${codeId}" style="display:none; position:absolute; inset:0; z-index:20;"></div>
+                <iframe id="mdFrame_${codeId}" title="Markdown preview" sandbox="" referrerpolicy="no-referrer" style="display:none;position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--sm-inset);z-index:21"></iframe>
                 <textarea id="fallbackTxt_${codeId}" style="width:100%; height:100%; background:var(--vs-bg); color:var(--text-primary); font-family:var(--font-mono); font-size:0.88rem; border:none; padding:1rem; resize:none; outline:none; display:none;"></textarea>
                 <div id="dropOverlay_${codeId}" style="display:none; position:absolute; inset:0; background:rgba(var(--panel-rgb),0.88); backdrop-filter:blur(4px); border:2px dashed var(--sm-accent); z-index:100; pointer-events:none; flex-direction:column; align-items:center; justify-content:center; gap:0.6rem; color:var(--sm-accent);">
                   <svg style="width:44px;height:44px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -456,6 +458,7 @@ DesktopAppsController.prototype.launchCode = function (params = {}) {
 
         const useFallback = () => {
           isUsingFallback = true;
+          monacoContainer.style.display = 'none';
           fallbackTxt.style.display = 'block';
           fallbackTxt.value = '// Remote Code Workspace\n// Select a file from the explorer tree to edit\n';
           if (initialFiles.length > 0) {
@@ -463,8 +466,87 @@ DesktopAppsController.prototype.launchCode = function (params = {}) {
           }
         };
 
+        const previewButton = bodyEl.querySelector(`#mdToggle_${codeId}`);
+        const previewFrame = bodyEl.querySelector(`#mdFrame_${codeId}`);
+        let previewPath = null;
+        let previewRequest = null;
+        let previewMarkup = '';
+        const paintPreview = () => {
+          if (previewPath === null) return;
+          const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+          previewFrame.srcdoc = `<!doctype html><html style="color-scheme:${theme}"><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'none'; base-uri 'none'">
+            <meta name="referrer" content="no-referrer">
+            <style>
+              html{background:Canvas;color:CanvasText}
+              body{font:16px/1.6 system-ui;margin:2rem auto;padding:0 1.5rem;max-width:76ch;overflow-wrap:anywhere}
+              a{color:LinkText}img{max-width:100%}
+              pre{padding:1rem;background:ButtonFace;color:ButtonText;border-radius:.5rem;overflow:auto}
+              table{border-collapse:collapse}td,th{border:1px solid GrayText;padding:.3rem .6rem}
+              blockquote{margin-left:0;padding-left:1rem;border-left:3px solid GrayText}
+            </style><body>${previewMarkup}</body></html>`;
+        };
+        window.addEventListener('shellman-theme', paintPreview);
+        const hidePreview = () => {
+          previewRequest?.abort();
+          previewRequest = null;
+          previewPath = null;
+          previewMarkup = '';
+          previewFrame.style.display = 'none';
+          previewFrame.removeAttribute('srcdoc');
+          previewButton.textContent = 'Preview Markdown';
+          previewButton.setAttribute('aria-pressed', 'false');
+        };
+        previewButton.onclick = async () => {
+          if (previewPath !== null) {
+            hidePreview();
+            return;
+          }
+          const tab = openTabs.get(activePath);
+          if (!tab) return;
+          const controller = new AbortController();
+          previewRequest = controller;
+          previewPath = activePath;
+          previewButton.textContent = 'Back to editor';
+          previewButton.setAttribute('aria-pressed', 'true');
+          previewMarkup = '<p>Loading preview…</p>';
+          paintPreview();
+          previewFrame.style.display = 'block';
+          try {
+            const response = await fetch('/api/workspace/markdown-preview', {
+              method: 'POST', signal: controller.signal,
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body: tab.model ? tab.model.getValue() : fallbackTxt.value
+            });
+            if (!response.ok) throw new Error(String(response.status));
+            const { html } = await response.json();
+            if (!controller.signal.aborted && bodyEl.isConnected) {
+              previewMarkup = html;
+              paintPreview();
+            }
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              previewMarkup = error.message === '413' ? 'This preview exceeds the 2 MiB limit.'
+                : 'Could not render this preview. Return to the editor and try again.';
+              paintPreview();
+            }
+          }
+        };
+
+        fallbackTxt.addEventListener('input', () => {
+          const tab = openTabs.get(activePath);
+          if (!tab || tab.model) return;
+          tab.content = fallbackTxt.value;
+          if (!tab.dirty) {
+            tab.dirty = true;
+            renderTabs();
+          }
+        });
+
         // Tabs Bar Rendering
         const renderTabs = () => {
+          if (previewPath !== null && previewPath !== activePath) hidePreview();
+          previewButton.style.display = openTabs.has(activePath) && /\.(md|markdown|mdown)$/i.test(activePath) ? '' : 'none';
           if (openTabs.size === 0) {
             tabsBar.innerHTML = `<div style="padding:0 1rem; color:var(--text-muted); font-size:0.73rem;">No file open</div>`;
             if (imgPane) imgPane.style.display = 'none';
@@ -1855,6 +1937,8 @@ DesktopAppsController.prototype.launchCode = function (params = {}) {
         };
 
         winObj.onClose = () => {
+          hidePreview();
+          window.removeEventListener('shellman-theme', paintPreview);
           hideCodeContextMenu();
           document.removeEventListener('pointerdown', onCodePointerDownOutside);
           document.removeEventListener('keydown', onCodeKeyDownEsc);

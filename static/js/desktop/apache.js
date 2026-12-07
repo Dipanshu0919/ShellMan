@@ -235,7 +235,12 @@ DesktopAppsController.prototype.launchApache = function (params = {}) {
         ed.oninput = () => { dirty = true; };
         save.onclick = async () => {
           save.disabled = true;
-          const s = await post(api('config/save'), { file: sel.value, content: ed.value });
+          const file = sel.value, content = ed.value;
+          let expected;
+          try { expected = await reviewConfigSave(fetch, sid, 'apache', file, content); }
+          catch (e) { toast(e.message, 'error'); }
+          if (!expected) { save.disabled = false; return; }
+          const s = await post(api('config/save'), { file, content, expected });
           save.disabled = false;
           showOutput(s.success ? 'Saved' : 'Rejected, rolled back', s.message, s.success);
           if (s.success) dirty = false;

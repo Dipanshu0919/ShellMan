@@ -1,3 +1,4 @@
+from services.config_versions import change
 import logging
 from flask import Blueprint, request, jsonify, redirect, url_for
 from models.server import Server
@@ -56,7 +57,7 @@ def save_config(server_id):
     if not filename:
         return jsonify({'success': False, 'error': 'Filename is required'}), 400
 
-    ok, msg = NginxService.save_config_content(server, filename, content)
+    ok, msg = change(server, 'nginx', filename, content, data.get('expected'))
     return jsonify({'success': ok, 'message': msg}), (200 if ok else 400)
 
 @nginx_bp.route('/api/servers/<int:server_id>/nginx/site/create', methods=['POST'])

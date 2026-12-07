@@ -1,9 +1,10 @@
 import logging
-from flask import Blueprint, jsonify, request, Response
+import tempfile
+from flask import Blueprint, jsonify, request, Response, send_file
 from routes.auth_helpers import login_required
 from models.server import Server
 from services.audit import audit
-from services.mail_service import mail_service, MailError
+from services.mail_service import mail_service, MailError, norm_address, MAIL_ARCHIVE_BYTES
 
 logger = logging.getLogger('shellman.routes.mail')
 
@@ -293,11 +294,68 @@ def mail_logs(server_id):
     return _api(lambda: {'log': mail_service.logs(s, request.args.get('lines', 300, type=int))})
 
 
+@mail_bp.route(P + '/delivery', methods=['GET'])
+@login_required
+def mail_delivery(server_id):
+    server = Server.query.get_or_404(server_id)
+    response = _api(lambda: mail_service.delivery(server, request.args.get('q', '')))
+    if isinstance(response, tuple):
+        return response
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @mail_bp.route(P + '/health', methods=['POST'])
 @login_required
 def mail_health(server_id):
     s = Server.query.get_or_404(server_id)
-    return _api(lambda: mail_service.health(s))
+    data = _body()
+    domains = [data['domain']] if 'domain' in data else None
+    return _api(lambda: mail_service.health(s, domains))
+
+
+@mail_bp.route(P + '/hostname/check', methods=['POST'])
+@login_required
+def mail_hostname_check(server_id):
+    s = Server.query.get_or_404(server_id)
+    d = _body()
+    return _api(lambda: mail_service.change_hostname(s, d.get('old_hostname'), d.get('hostname'), force=d.get('force') is True))
+
+
+@mail_bp.route(P + '/hostname', methods=['POST'])
+@login_required
+def mail_hostname(server_id):
+    s = Server.query.get_or_404(server_id)
+    d = _body()
+
+    def go():
+        result = mail_service.change_hostname(s, d.get('old_hostname'), d.get('hostname'), apply=True,
+                                              force=d.get('force') is True)
+        audit('mail.hostname', target=f'{s.name}: {result["old_hostname"]} -> {result["hostname"]}',
+              detail='Forced cutover' if d.get('force') is True else 'Standard change', ok=True)
+        return result
+    return _api(go)
+
+
+@mail_bp.route(P + '/health/ports', methods=['POST'])
+@login_required
+def mail_port_health(server_id):
+    server = Server.query.get_or_404(server_id)
+    return _api(lambda: mail_service.port_health(server))
+
+
+@mail_bp.route(P + '/health/ports/plan', methods=['GET'])
+@login_required
+def mail_port_plan(server_id):
+    server = Server.query.get_or_404(server_id)
+    return _api(lambda: mail_service.port_plan(server))
+
+
+@mail_bp.route(P + '/health/ports/<direction>/<int:port>', methods=['POST'])
+@login_required
+def mail_port_check(server_id, direction, port):
+    server = Server.query.get_or_404(server_id)
+    return _api(lambda: {'check': mail_service.check_mail_port(server, direction, port)})
 
 
 @mail_bp.route(P + '/cert', methods=['POST'])
@@ -307,7 +365,8 @@ def mail_cert(server_id):
     d = _body()
 
     def go():
-        msg = mail_service.issue_cert(s, d.get('method', 'standalone'), d.get('email'))
+        msg = mail_service.issue_cert(s, d.get('method', 'standalone'), d.get('email'),
+                                      d.get('additional_hostname'), d.get('old_hostname'), force=d.get('force') is True)
         audit('mail.cert', target=s.name, ok=True)
         return {'message': msg}
     return _api(go)
@@ -321,6 +380,50 @@ def web_folders(server_id):
     s = Server.query.get_or_404(server_id)
     d = _body()
     return _api(lambda: {'folders': mail_service.folders(s, d.get('account'))})
+
+
+@mail_bp.route(P + '/web/export', methods=['GET'])
+@login_required
+def web_mailbox_export(server_id):
+    server = Server.query.get_or_404(server_id)
+
+    def download():
+        address = norm_address(request.args.get('account'))
+        output = tempfile.TemporaryFile()
+        try:
+            mail_service.export_mailbox(server, address, output)
+            output.seek(0)
+            response = send_file(output, mimetype='application/zip', as_attachment=True,
+                                 download_name=f'{address}-mail.zip', max_age=0)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+        except BaseException:
+            output.close()
+            raise
+
+    try:
+        return download()
+    except MailError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+
+
+@mail_bp.route(P + '/web/import', methods=['POST'])
+@login_required
+def web_mailbox_import(server_id):
+    server = Server.query.get_or_404(server_id)
+
+    def restore():
+        if request.content_length and request.content_length > MAIL_ARCHIVE_BYTES + 20 * 1024 * 1024:
+            raise MailError('The upload exceeds the mailbox archive limit.')
+        upload = request.files.get('archive')
+        if not upload or not upload.filename:
+            raise MailError('Choose a ShellMan mailbox ZIP or .eml file.')
+        imported = mail_service.import_mailbox(server, request.form.get('account'), upload.stream,
+                                               upload.filename, request.form.get('folder') or 'INBOX')
+        audit('mail.import', target=request.form.get('account'), ok=True, detail=f'{imported} messages')
+        return {'imported': imported}
+
+    return _api(restore)
 
 
 @mail_bp.route(P + '/web/messages', methods=['POST'])

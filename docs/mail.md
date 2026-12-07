@@ -20,6 +20,22 @@ The Mail app turns a VPS into a mail server and gives you web mail in ShellMan. 
 4. Health > Run checks. Fix every FIX line.
 5. Domains > Get free TLS certificate, so phones and mail apps trust the server.
 
+## Change the mail hostname on the same VPS
+
+1. Keep the current hostname’s DNS records. Add the new hostname as a DNS-only A record to the same VPS, and mirror any working AAAA record. Do not point it at another server or change your MX records yet.
+2. In **Mail → Domains**, use **Prepare TLS for new hostname** if the existing trusted certificate does not already cover both names. This validates both names over port 80; ShellMan may briefly pause nginx or Apache during standalone validation. If you manage TLS separately, install a certificate that covers both before continuing.
+3. Select **Change hostname**, enter the new name, then confirm after the checks pass. ShellMan changes only its saved mail hostname and Postfix’s hostname, reloads Postfix, and attempts to restore both settings if the change fails. It does not reinstall services, change the operating system hostname, edit DNS, or touch accounts, password hashes, aliases, Maildir data, DKIM, relays or queued messages.
+4. Verify SMTP and IMAP with both names and test send and receive. Review each domain’s MX, SPF and any MTA-STS policy or DANE/TLSA records that reference the old name or certificate, and update the VPS reverse DNS (PTR) as appropriate. Keep the old name and its certificate coverage while any mail clients or DNS records still use it. You can switch back using the same workflow while both names remain valid.
+
+### Force change when the old DNS is unavailable
+
+1. Publish the new hostname’s DNS-only A record and AAAA record if the VPS serves mail over IPv6. Standalone certificate issuance needs inbound TCP 80 and can briefly pause Nginx or Apache.
+2. In **Mail → Domains → Force change hostname**, review the checklist for every connected domain. Replace MX targets that still point to the old hostname, retain their priorities and unrelated targets, and review any SPF, autodiscovery, MTA-STS or DANE/TLSA references to the old name. Update reverse DNS through the VPS provider as appropriate for your sending route.
+3. ShellMan prepares a separate certificate for the new name without switching the active mail certificate. On confirmation it changes the mail hostname and activates the new certificate. If the Postfix reload or live SMTP/IMAP TLS checks fail, it attempts to restore the previous hostname settings and certificate.
+4. Update SMTP and IMAP names in mail clients, then test sending and receiving on each domain. During DNS propagation, cached MX records and clients using the old name can fail. ShellMan does not edit DNS records as part of this operation.
+
+This option is not a server migration or a mailbox-domain rename.
+
 ## Mail apps
 IMAP: host name, port 993, SSL/TLS. SMTP: host name, port 587 (STARTTLS) or 465 (SSL/TLS). User name is the full address.
 
@@ -68,8 +84,37 @@ If you have a second server with outbound port 25 open, keep everything on this 
 - Removing the route here leaves the relay service on the other server. It stays closed to every IP except those listed in the clients file.
 
 ## Health tab
+
+Under **Check**, select **Mail ports** and press **Run checks**. Each port updates as soon as its check finishes. The report is shared across domains on this VPS and stays available while the Mail window is open.
+
+| Direction | TCP ports | What a successful connection verifies |
+| --- | --- | --- |
+| Inbound from the ShellMan backend to the saved server address | 25, 465, 587, 993 | That address accepts connections from ShellMan for SMTP delivery, mail submission or IMAP access. If ShellMan runs on the VPS or a private network, public reachability still needs a test from outside that network. |
+| Outbound from the VPS | 25, 465, 587 | The VPS can reach Google's inbound MX on 25 or its submission endpoint on 465 or 587. Each port has its own result. |
+
+These TCP checks do not log in, verify TLS, send messages, or change firewall settings. A failure applies to the tested path. Use **Domain health** to test the relay configured for a specific domain.
+Pick a domain and select **Run checks**. Switching domains or Mail tabs restores the selection and the latest completed report for that domain, including its check time. Checks continue when you switch tabs. Run them again after changing DNS or sending settings. Closing the Mail window clears these reports. With no domains configured, you can still check the server.
+
 Checks are grouped. **This server** covers services, ports and the mail host A record. Each mail domain has its own group: its sending route (relay reachable, or port 25 out for direct sending) and its MX, SPF, DKIM and DMARC records. For a domain that sends through a relay, a missing SPF or DKIM record shows as CHECK, not FIX. **Server IP reputation** (reverse DNS and blocklists) appears only when at least one domain sends directly.
 
+
+## Import and export mailbox messages
+
+In the **Mail** tab, select a mailbox and click **Export mailbox** to download a ShellMan ZIP. It contains folders and raw `.eml` messages with attachments, standard read/star/replied/draft flags, and IMAP received dates. It contains message data only.
+
+To restore the ZIP, select an existing destination mailbox and click **Import mail**. ShellMan recreates missing folders and appends the messages. You can also import an individual `.eml` into the folder you currently have open. Re-importing appends duplicates. If a server error interrupts an import, check how many messages were confirmed and inspect the destination before retrying.
+
+Each message can be up to 32 MiB. Mailbox ZIPs are limited to 20,000 messages and 512 MiB of message data before compression.
+
+## Delivery tracking
+
+Open **Delivery**, then search for a full recipient address or a Postfix queue ID. Each recipient has a separate timeline that can show acceptance into the queue, deferrals, delivery, or a bounce. A matching rejection before queueing appears under the recipient address with no queue ID. **View matching log lines** opens the Postfix entries behind each result. Delivered means the receiving server or local transport accepted the message. It does not confirm inbox placement or that anyone opened it.
+
+The search checks up to 12,000 recent lines across the current mail log and up to four numbered rotations, including gzip files. It falls back to the system journal when log files are unavailable. The result shows which sources were checked. Entries outside the retained logs or line limit can still be missing. Delivery after another server assigns its own queue ID is outside the search.
+
+## Queue & Logs
+
+Choose **Copy log** to copy the displayed mail log with its original line breaks.
 
 ## Send from code
 

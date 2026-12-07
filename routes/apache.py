@@ -1,3 +1,4 @@
+from services.config_versions import change
 import logging
 from flask import Blueprint, request, jsonify
 from models.server import Server
@@ -58,7 +59,7 @@ def get_config(server_id):
 def save_config(server_id):
     d = request.get_json(silent=True) or {}
     name = (d.get('file') or '').strip()
-    ok, msg = ApacheService.save_config(_server(server_id), name, d.get('content', ''))
+    ok, msg = change(_server(server_id), 'apache', name, d.get('content', ''), d.get('expected'))
     return _done(ok, msg, 'apache.config.save', name)
 
 

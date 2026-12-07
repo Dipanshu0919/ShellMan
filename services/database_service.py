@@ -47,7 +47,7 @@ class DatabaseService:
         b64_code = base64.b64encode(py_script.encode('utf-8')).decode('ascii')
         cmd = f"python3 -c \"import base64; exec(base64.b64decode('{b64_code}').decode('utf-8'))\""
 
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=12)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=12)
         try:
             return json.loads(stdout.strip())
         except Exception:
@@ -85,7 +85,7 @@ class DatabaseService:
         b64_code = base64.b64encode(py_script.encode('utf-8')).decode('ascii')
         cmd = f"python3 -c \"import base64; exec(base64.b64decode('{b64_code}').decode('utf-8'))\""
 
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=15)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=15)
         try:
             return json.loads(stdout.strip())
         except Exception:

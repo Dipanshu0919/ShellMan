@@ -35,7 +35,8 @@
     try {
       const u = new URL(input, location.href);
       if (u.origin !== location.origin || !u.pathname.startsWith('/api/')) return false;
-      return !/\/cancel$|\/progress$/.test(u.pathname);
+      // A recorded navigation should finish saving even when its window closes.
+      return !/\/cancel$|\/progress$|\/files\/preferences\/last-directory$/.test(u.pathname);
     } catch (_) { return false; }
   };
 
@@ -101,7 +102,16 @@
 
     return new Promise((resolve, reject) => {
       const done = () => { inflight.delete(id); if (scope) scope.entries.delete(entry); schedulePanel(); };
-      origFetch(input, Object.assign({}, init, { headers, signal: ctl.signal })).then(
+      const send = async () => {
+        const options = Object.assign({}, init, { headers, signal: ctl.signal });
+        for (let attempt = 0; ; attempt++) {
+          const response = await origFetch(input, options);
+          if (response.status !== 503 || response.headers.get('X-ShellMan-Busy') !== 'status' ||
+              (init.method || 'GET').toUpperCase() !== 'GET' || attempt >= 3) return response;
+          await new Promise(resolve => setTimeout(resolve, 600 * (attempt + 1) + Math.random() * 250));
+        }
+      };
+      send().then(
         (r) => { done(); if (!entry.dead) resolve(r); },
         (e) => { done(); if (!entry.dead) reject(e); }
       );

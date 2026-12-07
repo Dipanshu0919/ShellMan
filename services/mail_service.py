@@ -27,10 +27,13 @@ import socket
 import threading
 import urllib.parse
 import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 
 from services.ssh_manager import ssh_manager
+from services.mail_delivery import search_delivery
 
 logger = logging.getLogger('shellman.mail')
 
@@ -42,6 +45,12 @@ INSTALL_LOG = '/tmp/shellman-mail-install.log'
 SELECTOR = 'mail'
 MASTER_USER = 'shellman'
 DNSBLS = [('zen.spamhaus.org', 'Spamhaus ZEN'), ('bl.spamcop.net', 'SpamCop'), ('psbl.surriel.com', 'PSBL')]
+
+MAIL_MESSAGE_BYTES = 32 * 1024 * 1024
+MAIL_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAIL_ARCHIVE_MESSAGES = 20_000
+MAIL_ARCHIVE_FLAGS = (br'\Seen', br'\Answered', br'\Flagged', br'\Draft')
+MAIL_ARCHIVE_FLAG_NAMES = tuple(flag.decode('ascii') for flag in MAIL_ARCHIVE_FLAGS)
 
 # Shell helpers placed in front of every script run on the server.
 LIB = r'''
@@ -92,17 +101,18 @@ def norm_address(a):
 
 class MailService:
     # ------------------------------------------------------------------ remote runner
-    def run(self, server, script, timeout=60):
+    def run(self, server, script, timeout=60, *, read=False):
         """Run a bash script on the server as root (sudo -n when the SSH user is not root)."""
         body = LIB + '\n' + script
         cmd = f"echo {_b64(body)} | base64 -d > /tmp/.sm_mail.$$ ; " \
               f"if [ \"$(id -u)\" = 0 ]; then bash /tmp/.sm_mail.$$; else sudo -n bash /tmp/.sm_mail.$$; fi; " \
               f"rc=$?; rm -f /tmp/.sm_mail.$$; exit $rc"
-        code, out, err = ssh_manager.execute(server, cmd, timeout=timeout)
+        execute = ssh_manager.execute_read if read else ssh_manager.execute
+        code, out, err = execute(server, cmd, timeout=timeout)
         return code, out, err
 
-    def run_ok(self, server, script, timeout=60):
-        code, out, err = self.run(server, script, timeout)
+    def run_ok(self, server, script, timeout=60, *, read=False):
+        code, out, err = self.run(server, script, timeout, **({'read': True} if read else {}))
         if code != 0:
             msg = (err or out or '').strip().splitlines()
             raise MailError(msg[-1] if msg else f'Command failed (exit {code}).')
@@ -132,7 +142,7 @@ echo "---mailboxes"
 cut -d: -f1 /etc/dovecot/shellman-users 2>/dev/null
 echo "---aliases"
 cat /etc/postfix/shellman/valias 2>/dev/null
-''', timeout=30)[1]
+''', timeout=30, read=True)[1]
         info = {'domains': [], 'mailboxes': [], 'aliases': []}
         section = None
         for line in out.splitlines():
@@ -798,7 +808,7 @@ echo ok
 
     # ------------------------------------------------------------------ queue & logs
     def queue(self, server):
-        out = self.run_ok(server, 'postqueue -j 2>/dev/null || true', timeout=30)
+        out = self.run_ok(server, 'postqueue -j 2>/dev/null || true', timeout=30, read=True)
         items = []
         for line in out.splitlines():
             try:
@@ -827,53 +837,378 @@ echo ok
 
     def logs(self, server, lines=300):
         lines = max(20, min(int(lines or 300), 2000))
-        out = self.run(server, f'''
+        out = self.run_ok(server, f'''
 for f in /var/log/mail.log /var/log/maillog; do [ -s $f ] && {{ tail -n {lines} $f; exit 0; }}; done
 journalctl -u postfix -u dovecot -u opendkim -n {lines} --no-pager 2>/dev/null || echo "No mail log found."
-''', timeout=30)[1]
+''', timeout=30, read=True)
         return out
 
+    def delivery(self, server, query):
+        query = query.strip()
+        if not (re.fullmatch(r'[A-Za-z0-9]{5,40}', query)
+                or (len(query) <= 254 and re.fullmatch(r'[^\s<>@]+@[^\s<>@]+', query))):
+            raise MailError('Enter a full recipient address or a Postfix queue ID.')
+        limit = 12000
+        # Newest entries win when capped. Each source is read in chronological order.
+        out = self.run_ok(server, fr'''
+set -o pipefail
+for f in /var/log/mail.log /var/log/maillog /var/log/postfix.log; do
+  sources=()
+  for n in 4 3 2 1; do
+    if [ -r "$f.$n" ]; then sources+=("$f.$n")
+    elif [ -r "$f.$n.gz" ] && command -v gzip >/dev/null; then sources+=("$f.$n.gz"); fi
+  done
+  if [ -r "$f" ] && [ -s "$f" ]; then sources+=("$f"); fi
+  if [ "${{#sources[@]}}" -gt 0 ]; then
+    printf '%s\n' "${{sources[*]}}"
+    for source in "${{sources[@]}}"; do
+      case "$source" in
+        *.gz) gzip -cd -- "$source" | tail -n {limit};;
+        *) tail -n {limit} -- "$source";;
+      esac || exit 1
+    done | tail -n {limit} | cut -c1-1600
+    exit $?
+  fi
+done
+printf '%s\n' 'System journal'
+journalctl SYSLOG_FACILITY=2 -n {limit} --no-pager --quiet -o short-iso | cut -c1-1600
+''', timeout=25, read=True)
+        source, _, log = out.partition('\n')
+        report = search_delivery(log, query)
+        return {**report, 'source': source, 'lines': len(log.splitlines()), 'limit': limit}
+
+    # ------------------------------------------------------------------ hostname
+    @staticmethod
+    def _mail_hostname(value):
+        if not isinstance(value, str) or not HOST_RE.fullmatch(value.strip().lower().rstrip('.')):
+            raise MailError('Enter a valid mail hostname, like mail.example.com.')
+        return value.strip().lower().rstrip('.')
+
+    _HOSTNAME_LOCK = r"""
+set -euo pipefail
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+D=/etc/shellman-mail
+[ -f "$D/installed" ] || fail "This server does not have a ShellMan mail installation."
+umask 077
+exec 9>"$D/hostname.lock"
+flock -n 9 || fail "Another mail hostname or certificate operation is running."
+"""
+
+    _HOSTNAME_DNS = r"""
+# Compare both address families. Alias records are fine if their addresses agree.
+addresses() {
+    { getent ahostsv4 "$1" || true; getent ahostsv6 "$1" || true; } |
+        awk '$2 == "STREAM" && $1 !~ /^::ffff:/ {print $1}' | sort -u
+}
+OLD_IPS=$(addresses "$OLD")
+NEW_IPS=$(addresses "$NEW")
+[ -n "$OLD_IPS" ] && [ "$OLD_IPS" = "$NEW_IPS" ] ||
+    fail "Keep the old DNS record and point the new DNS-only name at the same server IP addresses first."
+"""
+
+    _HOSTNAME_FORCE_DNS = r"""
+NEW_IPS=$({ getent ahostsv4 "$NEW" || true; getent ahostsv6 "$NEW" || true; } |
+    awk '$2 == "STREAM" && $1 !~ /^::ffff:/ {print $1}' | sort -u)
+[ -n "$NEW_IPS" ] || fail "The new hostname does not resolve. Publish its DNS-only VPS address first."
+LOCAL_IPS=$(ip -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' || true)
+for ip in $NEW_IPS; do
+    grep -qxF "$ip" <<<"$LOCAL_IPS" && continue
+    family=-4
+    [[ "$ip" != *:* ]] || family=-6
+    public=$(curl "$family" -fsS --max-time 4 https://api64.ipify.org || true)
+    [ "$ip" = "$public" ] || fail "The new hostname has an address ($ip) that ShellMan could not match to this VPS."
+done
+"""
+
+    def change_hostname(self, server, old, new, *, apply=False, force=False):
+        old, new = self._mail_hostname(old), self._mail_hostname(new)
+        if old == new:
+            raise MailError('Enter a different hostname.')
+        prefix = f'OLD={shlex.quote(old)}; NEW={shlex.quote(new)}; APPLY={int(apply)}; FORCE={int(force)}\n'
+        out = self.run_ok(server, prefix + self._HOSTNAME_LOCK + r"""
+[ "$(cat "$D/hostname")" = "$OLD" ] || fail "The mail hostname changed. Refresh Mail and try again."
+[ "$(postconf -h myhostname)" = "$OLD" ] || fail "Postfix and ShellMan disagree on the current hostname."
+[ "$(postconf -h config_directory)" = /etc/postfix ] || fail "Custom Postfix configuration directories are not supported."
+[ -f /etc/postfix/main.cf ] && [ ! -L /etc/postfix/main.cf ] &&
+    [ ! -L "$D/hostname" ] || fail "Custom configuration symlinks are not supported for this operation."
+postfix status >/dev/null 2>&1 || fail "Start Postfix before changing the mail hostname."
+""" + (self._HOSTNAME_FORCE_DNS if force else self._HOSTNAME_DNS) + r"""
+T="$D/tls"
+CERT="$T/fullchain.pem"
+KEY="$T/privkey.pem"
+NAMES=("$OLD" "$NEW")
+if [ "$FORCE" = 1 ]; then
+    CERT="/etc/letsencrypt/live/shellman-mail-$NEW/fullchain.pem"
+    KEY="/etc/letsencrypt/live/shellman-mail-$NEW/privkey.pem"
+    NAMES=("$NEW")
+    if [ ! -s "$CERT" ] || [ ! -s "$KEY" ]; then
+        [ "$APPLY" = 0 ] && { echo cert_needed; exit 0; }
+        fail "Prepare the new-hostname TLS certificate first."
+    fi
+    [ -s "$T/fullchain.pem" ] && [ -s "$T/privkey.pem" ] ||
+        fail "The current mail TLS files are missing. Repair mail TLS before changing the hostname."
+fi
+[ -s "$CERT" ] && [ -s "$KEY" ] || fail "Install a TLS certificate for the old and new hostnames first."
+verify_live() {
+    local name=$1
+    timeout 8 openssl s_client -connect 127.0.0.1:993 -servername "$name" -verify_hostname "$name" \
+        -verify_return_error -brief -no_ign_eof </dev/null >/dev/null 2>&1 ||
+        fail "Local IMAPS (993) did not present a trusted certificate for $name."
+    timeout 8 openssl s_client -connect 127.0.0.1:587 -starttls smtp -servername "$name" -verify_hostname "$name" \
+        -verify_return_error -brief -no_ign_eof </dev/null >/dev/null 2>&1 ||
+        fail "Local SMTP submission (587) did not present a trusted certificate for $name."
+}
+for name in "${NAMES[@]}"; do
+    if ! openssl verify -purpose sslserver -verify_hostname "$name" -untrusted "$CERT" "$CERT" >/dev/null 2>&1; then
+        if [ "$FORCE" = 1 ]; then
+            [ "$APPLY" = 0 ] && { echo cert_needed; exit 0; }
+            fail "The staged certificate must be trusted and cover the new hostname."
+        fi
+        fail "The active mail certificate must be trusted and cover both names. Use Prepare TLS for new hostname first."
+    fi
+    if [ "$FORCE" = 0 ]; then verify_live "$name"; fi
+done
+CERT_KEY=$(openssl x509 -in "$CERT" -noout -pubkey 2>/dev/null) || fail "Cannot read the active certificate."
+PRIVATE_KEY=$(openssl pkey -in "$KEY" -passin pass: -pubout 2>/dev/null) || fail "Cannot read the active certificate key."
+[ "$CERT_KEY" = "$PRIVATE_KEY" ] || fail "The active mail certificate does not match its key."
+[ "$APPLY" = 1 ] || exit 0
+
+# Back up the hostname settings and, for forced cutover, the active TLS files.
+B=$(mktemp -d "$D/hostname-backup.XXXXXXXX")
+NEXT=''
+rollback() {
+    rc=$?
+    trap - EXIT HUP INT TERM
+    [ -z "$NEXT" ] || rm -f -- "$NEXT"
+    if [ "$rc" -ne 0 ]; then
+        tls_ok=1
+        if [ "$FORCE" = 1 ]; then
+            rm -f -- "$T/fullchain.pem" "$T/privkey.pem" &&
+                cp -a -- "$B/fullchain.pem" "$B/privkey.pem" "$T/" &&
+                doveadm reload >/dev/null 2>&1 || tls_ok=0
+        fi
+        if cp -a -- "$B/main.cf" /etc/postfix/main.cf &&
+           cp -a -- "$B/hostname" "$D/hostname" &&
+           postfix reload >/dev/null 2>&1 && [ "$tls_ok" = 1 ]; then
+            rm -rf -- "$B"
+            printf '%s\n' "Hostname change failed; previous configuration restored." >&2
+        else
+            printf '%s\n' "Automatic rollback could not finish. Configuration backup retained at $B." >&2
+        fi
+    else
+        rm -rf -- "$B"
+    fi
+    exit "$rc"
+}
+cp -a -- /etc/postfix/main.cf "$D/hostname" "$B/"
+if [ "$FORCE" = 1 ]; then cp -a -- "$T/fullchain.pem" "$T/privkey.pem" "$B/"; fi
+trap rollback EXIT
+trap 'exit 1' HUP INT TERM
+NEXT=$(mktemp "$D/.hostname.XXXXXXXX")
+cp -a -- "$B/hostname" "$NEXT"
+printf '%s\n' "$NEW" > "$NEXT"
+postconf -e "myhostname=$NEW"
+[ "$(postconf -h myhostname)" = "$NEW" ]
+if [ "$FORCE" = 1 ]; then
+    ln -sfn -- "$CERT" "$T/fullchain.pem"
+    ln -sfn -- "$KEY" "$T/privkey.pem"
+    doveadm reload
+fi
+postfix reload
+if [ "$FORCE" = 1 ]; then verify_live "$NEW"; fi
+postfix status >/dev/null 2>&1
+mv -f -- "$NEXT" "$D/hostname"
+NEXT=''
+if [ "$FORCE" = 1 ]; then rm -f -- "$T/selfsigned"; fi
+""", timeout=85)
+        return {'old_hostname': old, 'hostname': new, 'certificate_needed': 'cert_needed' in out.splitlines()}
+
     # ------------------------------------------------------------------ TLS
-    def issue_cert(self, server, method, email_addr):
+    def issue_cert(self, server, method, email_addr, additional_hostname=None, expected_hostname=None, *, force=False):
         m = {'standalone': '--standalone', 'nginx': '--nginx', 'apache': '--apache'}.get(method)
         if not m:
             raise MailError('Unknown method.')
-        email_addr = (email_addr or '').strip()
-        if not re.match(r'^[^\s@]+@[^\s@]+\.[a-z]{2,}$', email_addr, re.I):
-            raise MailError('Enter an email address for Let\'s Encrypt notices.')
-        out = self.run_ok(server, r'''
-HOST=$(cat /etc/shellman-mail/hostname)
+        email_addr = email_addr.strip() if isinstance(email_addr, str) else ''
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[a-z]{2,}", email_addr, re.I):
+            raise MailError("Enter an email address for Let's Encrypt notices.")
+        old = self._mail_hostname(expected_hostname) if expected_hostname else ''
+        new = self._mail_hostname(additional_hostname) if additional_hostname else ''
+        if (new and (not old or old == new)) or (force and not new):
+            raise MailError('Enter a different additional hostname.')
+        prefix = ' '.join(f'{k}={shlex.quote(v)};' for k, v in
+                          [('OLD', old), ('NEW', new), ('METHOD', m), ('EMAIL', email_addr), ('FORCE', str(int(force)))]) + '\n'
+        out = self.run_ok(server, prefix + self._HOSTNAME_LOCK + r"""
+HOST=$(cat "$D/hostname")
+[[ "$HOST" =~ ^[a-z0-9.-]+$ ]] || fail "This installation has an invalid mail hostname."
+[ -z "$OLD" ] || [ "$OLD" = "$HOST" ] || fail "The mail hostname changed. Refresh Mail and try again."
+""" + (self._HOSTNAME_FORCE_DNS if force else self._HOSTNAME_DNS if new else '') + r"""
 command -v certbot >/dev/null || { apt-get install -y -qq certbot >/dev/null 2>&1 || dnf install -y certbot >/dev/null 2>&1 || yum install -y certbot >/dev/null 2>&1; }
-command -v certbot >/dev/null || { echo "certbot is not installed and could not be installed." >&2; exit 1; }
-HOOKS=""
-if [ "__M__" = "--standalone" ]; then
-  P80=$(ss -ltnp 2>/dev/null | awk '$4 ~ /:80$/' | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2)
-  case "$P80" in
-    "") ;;
-    nginx|apache2|httpd) HOOKS="--pre-hook \"systemctl stop $P80\" --post-hook \"systemctl start $P80\"" ;;
-    *) echo "Port 80 is used by '$P80'. Stop it for a minute, or free port 80, then try again." >&2; exit 1 ;;
-  esac
+command -v certbot >/dev/null || fail "Certbot is not installed and could not be installed."
+CERT="$D/tls/fullchain.pem"
+LINEAGE="$HOST"
+LINK=$(readlink "$CERT" || true)
+if [[ "$LINK" =~ ^/etc/letsencrypt/live/([a-zA-Z0-9.-]+)/fullchain[.]pem$ ]]; then
+    LINEAGE="${BASH_REMATCH[1]}"
 fi
-OUT=$(eval certbot certonly __M__ $HOOKS -d "$HOST" -m __E__ --agree-tos --non-interactive 2>&1)
-L=/etc/letsencrypt/live/$HOST
-[ -s $L/fullchain.pem ] || { echo "Certificate was not issued: $(echo "$OUT" | grep -v '^$' | tail -n 6 | tr '\n' ' ' | cut -c1-700)" >&2; exit 1; }
-ln -sf $L/fullchain.pem /etc/shellman-mail/tls/fullchain.pem
-ln -sf $L/privkey.pem /etc/shellman-mail/tls/privkey.pem
-rm -f /etc/shellman-mail/tls/selfsigned
-mkdir -p /etc/letsencrypt/renewal-hooks/deploy
-printf '#!/bin/sh\npostfix reload; doveadm reload\n' > /etc/letsencrypt/renewal-hooks/deploy/shellman-mail.sh
-chmod +x /etc/letsencrypt/renewal-hooks/deploy/shellman-mail.sh
-svc restart dovecot; svc reload postfix
-echo "Certificate installed for $HOST"
-'''.replace('__M__', m).replace('__E__', shlex.quote(email_addr)), timeout=180)
-        return out.strip().splitlines()[-1] if out.strip() else 'done'
+
+# Retain existing DNS names, including names still used by old clients.
+declare -A SEEN=()
+DOMAINS=()
+add_name() {
+    [ -z "${SEEN[$1]:-}" ] || return 0
+    SEEN[$1]=1
+    DOMAINS+=(-d "$1")
+}
+if [ "$FORCE" = 1 ]; then
+    LINEAGE="shellman-mail-$NEW"
+    add_name "$NEW"
+else
+    add_name "$HOST"
+    [ -z "$NEW" ] || add_name "$NEW"
+fi
+if [ "$FORCE" = 0 ] && [ -s "$CERT" ]; then
+    SAN=$(openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null) ||
+        fail "Cannot read the active certificate names."
+    while IFS= read -r name; do
+        name="${name#DNS:}"
+        [[ "$name" =~ ^[a-zA-Z0-9.-]+$ ]] ||
+            fail "This certificate has a wildcard or custom DNS name. Manage it with your existing certificate tooling."
+        add_name "${name,,}"
+    done < <(printf '%s\n' "$SAN" | grep -oE 'DNS:[^,[:space:]]+' || true)
+fi
+
+HOOKS=()
+if [ "$METHOD" = --standalone ]; then
+    P80=$(ss -ltnp 2>/dev/null | awk '$4 ~ /:80$/ { print }' | sed -nE 's/.*users:\(\("([^"]+)".*/\1/p' | sed -n '1p')
+    case "$P80" in
+        "") ;;
+        nginx|apache2|httpd) HOOKS=(--pre-hook "systemctl stop $P80" --post-hook "systemctl start $P80") ;;
+        *) fail "Port 80 is used by '$P80'. Free it before issuing a certificate." ;;
+    esac
+fi
+if ! OUT=$(certbot certonly "$METHOD" "${HOOKS[@]}" --cert-name "$LINEAGE" --expand "${DOMAINS[@]}" \
+    -m "$EMAIL" --agree-tos --non-interactive 2>&1); then
+    fail "Certificate was not issued: $(printf '%s\n' "$OUT" | tail -n 6 | tr '\n' ' ' | cut -c1-700)"
+fi
+L="/etc/letsencrypt/live/$LINEAGE"
+[ -s "$L/fullchain.pem" ] && [ -s "$L/privkey.pem" ] || fail "The issued certificate files could not be found."
+for ((i=1; i<${#DOMAINS[@]}; i+=2)); do
+    openssl verify -purpose sslserver -verify_hostname "${DOMAINS[i]}" \
+        -untrusted "$L/fullchain.pem" "$L/fullchain.pem" >/dev/null 2>&1 ||
+        fail "The issued certificate does not cover every required hostname."
+done
+CERT_KEY=$(openssl x509 -in "$L/fullchain.pem" -noout -pubkey)
+PRIVATE_KEY=$(openssl pkey -in "$L/privkey.pem" -passin pass: -pubout)
+[ "$CERT_KEY" = "$PRIVATE_KEY" ] || fail "The issued certificate does not match its key."
+
+install_renewal_hook() {
+    mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+    printf '#!/bin/sh\npostfix reload; doveadm reload\n' > /etc/letsencrypt/renewal-hooks/deploy/shellman-mail.sh
+    chmod +x /etc/letsencrypt/renewal-hooks/deploy/shellman-mail.sh
+}
+if [ "$FORCE" = 1 ]; then
+    install_renewal_hook
+    echo "New-hostname certificate prepared. Current mail TLS is still active."
+    exit 0
+fi
+
+T="$D/tls"
+B=$(mktemp -d "$D/tls-backup.XXXXXXXX")
+for name in fullchain.pem privkey.pem selfsigned; do
+    if [ -e "$T/$name" ] || [ -L "$T/$name" ]; then cp -a -- "$T/$name" "$B/"; fi
+done
+restore_tls() {
+    rc=$?
+    trap - EXIT HUP INT TERM
+    if [ "$rc" -ne 0 ]; then
+        ok=1
+        for name in fullchain.pem privkey.pem selfsigned; do
+            rm -f -- "$T/$name" || ok=0
+            if [ -e "$B/$name" ] || [ -L "$B/$name" ]; then cp -a -- "$B/$name" "$T/" || ok=0; fi
+        done
+        postfix reload >/dev/null 2>&1 || ok=0
+        doveadm reload >/dev/null 2>&1 || ok=0
+        if [ "$ok" = 0 ]; then
+            printf '%s\n' "Certificate activation failed and rollback could not finish. Backup: $B" >&2
+            exit "$rc"
+        fi
+        printf '%s\n' "Certificate activation failed; previous TLS configuration restored." >&2
+    fi
+    rm -rf -- "$B"
+    exit "$rc"
+}
+trap restore_tls EXIT
+trap 'exit 1' HUP INT TERM
+ln -sfn "$L/fullchain.pem" "$CERT"
+ln -sfn "$L/privkey.pem" "$T/privkey.pem"
+postfix reload
+doveadm reload
+rm -f "$T/selfsigned"
+install_renewal_hook
+echo "Certificate installed."
+""", timeout=240)
+        return out.strip().splitlines()[-1] if out.strip() else 'Certificate installed.'
 
     # ------------------------------------------------------------------ health
+    _port_names = {25: 'SMTP delivery', 465: 'SMTP submission over TLS',
+                   587: 'SMTP submission with STARTTLS', 993: 'IMAP over TLS'}
+    _outbound_hosts = {25: 'gmail-smtp-in.l.google.com', 465: 'smtp.gmail.com', 587: 'smtp.gmail.com'}
+
+    def port_plan(self, server):
+        def group(direction, title, sub, ports):
+            checks = [{'port': p, 'name': f'{p} · {self._port_names[p]}',
+                       'status': 'pending', 'detail': 'Checking...'} for p in ports]
+            return {'direction': direction, 'title': title, 'sub': sub, 'checks': checks}
+        return {'groups': [
+            group('inbound', 'Inbound to the VPS', f'From ShellMan to {server.host}. '
+                  'A private or same-host path only tests that network.', self._port_names),
+            group('outbound', 'Outbound from the VPS', 'TCP connections to Google mail endpoints. '
+                  'Availability can differ for other destinations. No mail is sent.', self._outbound_hosts),
+        ]}
+
+    def check_mail_port(self, server, direction, port):
+        if direction == 'inbound' and port in self._port_names:
+            host = server.host
+            try:
+                with socket.create_connection((host, port), timeout=4):
+                    pass
+                status, detail = 'ok', f'{host}:{port} accepted a TCP connection from ShellMan.'
+            except socket.gaierror:
+                status, detail = 'warn', f'ShellMan could not resolve {host}.'
+            except OSError as exc:
+                status, detail = 'fail', f'ShellMan could not connect to {host}:{port} ({exc}).'
+        elif direction == 'outbound' and port in self._outbound_hosts:
+            target = self._outbound_hosts[port]
+            command = (f"command -v timeout >/dev/null || exit 125; "
+                       f"timeout 5 bash -c 'exec 3<>/dev/tcp/{target}/{port}'")
+            code, _, _ = ssh_manager.execute(server, command, timeout=10, use_lock=False)
+            if code == 0:
+                status, detail = 'ok', 'TCP connection succeeded.'
+            elif code in (1, 124):
+                status, detail = 'fail', 'TCP connection failed or timed out.'
+            else:
+                status, detail = 'warn', 'Probe unavailable. Check SSH access and the timeout utility.'
+            detail = f'{target}:{port} — {detail}'
+        else:
+            raise MailError('Unknown mail port check.')
+        return {'port': port, 'name': f'{port} · {self._port_names[port]}', 'status': status, 'detail': detail}
+
+    def port_health(self, server):
+        report = self.port_plan(server)
+        incoming, outgoing = report['groups']
+        with ThreadPoolExecutor(max_workers=len(incoming['checks'])) as pool:
+            tasks = [pool.submit(self.check_mail_port, server, 'inbound', c['port']) for c in incoming['checks']]
+            incoming['checks'] = [task.result() for task in tasks]
+        outgoing['checks'] = [self.check_mail_port(server, 'outbound', c['port']) for c in outgoing['checks']]
+        return report
+
     def health(self, server, domains=None):
         """Checks grouped by scope: the server itself, then one group per mail domain with its own sending route."""
         st = self.status(server)
         ip = st.get('ip') or ''
         host = st.get('hostname', '')
+        if domains is not None and any(d not in st['domains'] for d in domains):
+            raise MailError('The selected domain is no longer configured on this server.')
         doms = list(domains if domains is not None else st['domains'])
         relays = self._relay_load(server)
         by_scope = {r['scope']: r for r in relays}
@@ -907,7 +1242,7 @@ if [ __DIRECT__ = 1 ]; then
     for z in __ZONES__; do echo "bl_$z=$(getent ahostsv4 $R.$z 2>/dev/null | awk 'NR==1{print $1}')"; done
   fi
 fi
-'''.replace('__DIRECT__', '1' if need_direct else '0').replace('__IP__', shlex.quote(ip)).replace('__ZONES__', ' '.join(z for z, _ in DNSBLS)), timeout=40)[1]
+'''.replace('__DIRECT__', '1' if need_direct else '0').replace('__IP__', shlex.quote(ip)).replace('__ZONES__', ' '.join(z for z, _ in DNSBLS)), timeout=40, read=True)[1]
         kv = dict(l.split('=', 1) for l in out.splitlines() if '=' in l)
         up25 = kv.get('l25', '0') != '0'
         server_checks.append(mk('Port 25 in (receiving)', up25, 'Postfix is listening on port 25.' if up25 else 'Nothing listens on port 25.',
@@ -938,7 +1273,7 @@ fi
             else:
                 sub = 'Sends directly from this server (port 25)'
                 chk = [mk('Sending route', kv.get('out25') == '1',
-                          'This server can reach other mail servers on port 25.' if kv.get('out25') == '1' else 'Outbound port 25 is blocked. Mail to other servers cannot be sent.',
+                          'This server can reach other mail servers on port 25.' if kv.get('out25') == '1' else 'The VPS could not confirm an SMTP greeting from gmail-smtp-in.l.google.com on port 25.',
                           'Ask the provider to unblock outbound port 25, or set up a relay for this domain in the Sending tab.')]
             chk += self._dns_checks(server, d, host, ip, bool(r), r['host'] if r and r.get('via') else '')
             groups.append({'title': d, 'sub': sub, 'checks': chk})
@@ -965,7 +1300,7 @@ fi
             who = ', '.join(direct) if direct else 'mail sent from this server'
             groups.append({'title': 'Server IP reputation', 'sub': f'Matters only for domains that send directly: {who}', 'checks': ipc})
         else:
-            groups.append({'title': 'Server IP reputation', 'sub': 'Not needed: every domain sends through a relay, so the relay IP is what receivers see.', 'checks': []})
+            groups.append({'title': 'Server IP reputation', 'sub': 'The checked domains send through a relay. Receivers see the relay IP.', 'checks': []})
         flat = [dict(c, group=g['title']) for g in groups for c in g['checks']]
         return {'groups': groups, 'checks': flat, 'status': st}
 
@@ -992,7 +1327,7 @@ if [ -n "$IP" ]; then
   echo "ptr=$(getent hosts $IP 2>/dev/null | awk '{print $2}' | head -1)"
   for z in __ZONES__; do echo "bl_$z=$(getent ahostsv4 $R.$z 2>/dev/null | awk 'NR==1{print $1}')"; done
 fi
-'''.replace('__ZONES__', ' '.join(z for z, _ in DNSBLS)), timeout=40)[1]
+'''.replace('__ZONES__', ' '.join(z for z, _ in DNSBLS)), timeout=40, read=True)[1]
         except Exception as e:
             return {'title': title, 'sub': sub, 'checks': [mk('Relay server', None, f'Could not reach it over SSH: {e}')]}
         kv = dict(l.split('=', 1) for l in out.splitlines() if '=' in l)
@@ -1129,12 +1464,16 @@ fi
     def _q(name):
         return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
-    def folders(self, server, address):
+    def folders(self, server, address, *, selectable_only=False):
         M = self.imap(server, address)
         try:
             typ, data = M.list()
+            if typ != 'OK' and selectable_only:
+                raise MailError('Could not list mailbox folders.')
             out = []
             for raw in data or []:
+                if raw is None:
+                    continue
                 line = raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else raw
                 m = re.match(r'\((?P<f>[^)]*)\) "(?P<s>[^"]*)" (?P<n>.+)$', line)
                 if not m:
@@ -1143,6 +1482,11 @@ fi
                 if name.startswith('"') and name.endswith('"'):
                     name = name[1:-1].replace('\\"', '"')
                 flags = m.group('f')
+                if selectable_only and r'\noselect' in flags.lower().split():
+                    continue
+                if selectable_only:
+                    out.append({'name': name})
+                    continue
                 typ2, st = M.status(self._q(name), '(MESSAGES UNSEEN)')
                 total = unseen = 0
                 if typ2 == 'OK' and st and st[0]:
@@ -1159,10 +1503,134 @@ fi
                     role = 'inbox'
                 out.append({'name': name, 'role': role, 'total': total, 'unseen': unseen})
             order = {'inbox': 0, 'drafts': 1, 'sent': 2, 'junk': 3, 'trash': 4}
-            out.sort(key=lambda f: (order.get(f['role'], 9), f['name'].lower()))
+            out.sort(key=lambda f: (order.get(f.get('role'), 9), f['name'].lower()))
             return out
         finally:
             _close(M)
+
+    def export_mailbox(self, server, address, output):
+        """Write a mailbox archive to a seekable file without marking messages read."""
+        folders = self.folders(server, address, selectable_only=True)
+        M = self.imap(server, address)
+        try:
+            manifest = {'version': 1, 'folders': []}
+            count = total = 0
+            with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                for folder in folders:
+                    name = folder['name']
+                    kind, _ = M.select(self._q(name), readonly=True)
+                    if kind != 'OK':
+                        raise MailError(f'Could not open folder {name}.')
+                    kind, data = M.uid('SEARCH', 'ALL')
+                    if kind != 'OK' or not data:
+                        raise MailError(f'Could not list messages in {name}.')
+                    entries = []
+                    manifest['folders'].append({'name': name, 'messages': entries})
+                    for uid in (data[0] or b'').split():
+                        count += 1
+                        if count > MAIL_ARCHIVE_MESSAGES:
+                            raise MailError('Mailbox exceeds the 20,000-message export limit.')
+                        kind, info = M.uid('FETCH', uid, '(RFC822.SIZE)')
+                        size = re.search(rb'RFC822\.SIZE (\d+)', (info[0] or b'')) if info else None
+                        if kind != 'OK' or not size:
+                            raise MailError(f'A message in {name} changed during export. Try again.')
+                        length = int(size[1])
+                        total += length
+                        if length > MAIL_MESSAGE_BYTES or total > MAIL_ARCHIVE_BYTES:
+                            raise MailError('Export exceeds the 32 MiB per message or 512 MiB total limit.')
+                        kind, data = M.uid('FETCH', uid, '(FLAGS INTERNALDATE BODY.PEEK[])')
+                        item = next((entry for entry in data or [] if isinstance(entry, tuple)), None)
+                        if kind != 'OK' or item is None or len(item[1]) != length:
+                            raise MailError(f'A message in {name} changed during export. Try again.')
+                        metadata, raw = item
+                        stamp = re.search(rb'INTERNALDATE "([^"]+)"', metadata)
+                        date = email.utils.parsedate_to_datetime(stamp[1].decode()).timestamp() if stamp else None
+                        flags = [flag.decode('ascii') for flag in imaplib.ParseFlags(metadata) if flag in MAIL_ARCHIVE_FLAGS]
+                        member = f'messages/{count}.eml'
+                        archive.writestr(member, raw)
+                        entries.append({'file': member, 'flags': flags, 'date': date})
+                archive.writestr('mailbox.json', json.dumps(manifest))
+        finally:
+            _close(M)
+
+    @staticmethod
+    def _archive_folder(name):
+        # IMAP LIST uses ASCII modified UTF-7. Quote printable names as one argument.
+        if not isinstance(name, str) or not re.fullmatch(r'[ -~]{1,1024}', name):
+            raise MailError('The archive contains an invalid IMAP folder name.')
+        return name
+
+    def import_mailbox(self, server, address, upload, filename, folder='INBOX'):
+        if filename.lower().endswith('.eml'):
+            raw = upload.read(MAIL_MESSAGE_BYTES + 1)
+            if not raw or len(raw) > MAIL_MESSAGE_BYTES:
+                raise MailError('Choose a nonempty .eml file of up to 32 MiB.')
+            return self._append_mail_archive(server, address, [(self._archive_folder(folder), [
+                {'file': None, 'flags': [], 'date': None}
+            ])], lambda _: raw)
+        try:
+            with zipfile.ZipFile(upload) as archive:
+                files = archive.infolist()
+                manifest_info = archive.getinfo('mailbox.json')
+                if (len(files) > MAIL_ARCHIVE_MESSAGES + 1 or manifest_info.file_size > 16 * 1024 * 1024
+                        or sum(info.file_size for info in files if info is not manifest_info) > MAIL_ARCHIVE_BYTES
+                        or any(info.file_size > MAIL_MESSAGE_BYTES for info in files)):
+                    raise MailError('The archive exceeds the mailbox import limits.')
+                manifest = json.loads(archive.read(manifest_info))
+                if manifest['version'] != 1 or not isinstance(manifest['folders'], list):
+                    raise ValueError
+                names = set()
+                members = {'mailbox.json'}
+                folders = []
+                for folder_data in manifest['folders']:
+                    name = self._archive_folder(folder_data['name'])
+                    entries = folder_data['messages']
+                    key = 'INBOX' if name.upper() == 'INBOX' else name
+                    if key in names or not isinstance(entries, list):
+                        raise ValueError
+                    names.add(key)
+                    for entry in entries:
+                        member, flags, date = entry['file'], entry['flags'], entry['date']
+                        if (not re.fullmatch(r'messages/[1-9][0-9]*\.eml', member) or member in members
+                                or not isinstance(flags, list)
+                                or any(flag not in MAIL_ARCHIVE_FLAG_NAMES for flag in flags)
+                                or (date is not None and (type(date) not in (int, float)
+                                    or not -2208988800 <= date <= 253402214399))):
+                            raise ValueError
+                        members.add(member)
+                    folders.append((name, entries))
+                if (len(files) != len(members) or set(archive.namelist()) != members
+                        or archive.testzip() is not None):
+                    raise ValueError
+                return self._append_mail_archive(server, address, folders, archive.read)
+        except (zipfile.BadZipFile, KeyError, TypeError, ValueError, RuntimeError, NotImplementedError) as exc:
+            raise MailError('Choose a valid ShellMan mailbox ZIP archive or an .eml file.') from exc
+
+    def _append_mail_archive(self, server, address, folders, read):
+        M = self.imap(server, address)
+        imported = 0
+        try:
+            for name, entries in folders:
+                quoted = self._q(name)
+                kind, _ = M.status(quoted, '(MESSAGES)')
+                if kind != 'OK':
+                    kind, _ = M.create(quoted)
+                    if kind != 'OK' and M.status(quoted, '(MESSAGES)')[0] != 'OK':
+                        raise MailError(f'Could not create folder {name}.')
+                for entry in entries:
+                    flags = ' '.join(entry['flags']) or None
+                    kind, _ = M.append(quoted, flags, entry['date'], read(entry['file']))
+                    if kind != 'OK':
+                        raise MailError(f'Server refused a message in {name}. Check mailbox quota and message size.')
+                    imported += 1
+        except Exception as exc:
+            logger.warning('Mailbox import stopped after %s messages', imported, exc_info=True)
+            detail = str(exc) if isinstance(exc, MailError) else 'The mail connection or archive failed.'
+            raise MailError(f'Import stopped after confirming {imported} messages. {detail} '
+                            'Check the destination before retrying to avoid duplicates.') from exc
+        finally:
+            _close(M)
+        return imported
 
     def messages(self, server, address, mailbox, page=0, query='', per_page=40):
         M = self.imap(server, address)

@@ -888,7 +888,7 @@ body { font-feature-settings: 'cv11', 'ss01'; }
   .settings-sidebar-header { display: none; }
   .settings-nav-item { flex: 0 0 auto; white-space: nowrap; }
   .settings-content-pane { padding: 1.1rem 1rem; }
-  .files-places-sidebar, .files-props-panel, .files-props-resizer { display: none; }
+  .files-props-panel, .files-props-resizer { display: none; }
   .settings-server-row { flex-wrap: wrap; gap: .7rem; }
   .settings-server-info { flex: 1 1 100%; min-width: 0; }
   .settings-server-actions { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
@@ -1003,9 +1003,6 @@ body { font-feature-settings: 'cv11', 'ss01'; }
   .files-toolbar > div:last-child > * { flex-shrink: 0; }
   .files-toolbar > div:last-child > input.form-control { flex: 0 0 130px; }
   .files-props-panel, .files-props-resizer { display: none !important; }
-}
-@container fm (max-width: 520px) {
-  .files-places-sidebar { display: none !important; }
 }
 
 /* ==========================================================================
@@ -2219,3 +2216,19 @@ input[type="file"]::file-selector-button:hover { background: var(--sm-hover); }
 }
 .sm-sel-group { padding: .4rem .55rem .15rem; font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; color: var(--sm-text-3, var(--text-muted)); }
 select.sm-sel-open { border-color: var(--sm-accent-line, var(--sm-accent)); }
+
+
+/* File Manager favorites stay in the left sidebar. */
+.files-places-sidebar .files-place-link { min-width: 0; justify-content: flex-start; text-align: left; }
+.files-places-sidebar .files-open-last { white-space: normal; }
+.files-custom-places:not(:empty) { display: grid; gap: .2rem; margin-block-start: .35rem; }
+.files-favorite-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem; }
+.files-favorite-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-add-place { margin-block-start: .4rem; align-self: flex-start; }
+.files-favorite-error { color: var(--c-bad); }
+
+@container fm (max-width: 520px) {
+  .files-places-sidebar { width: clamp(96px, 32cqw, 135px) !important; padding-inline: .2rem; }
+  .files-places-sidebar .places-item { overflow-wrap: anywhere; }
+  .files-viewport { min-width: 0; overflow-x: auto; }
+}

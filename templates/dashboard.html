@@ -66,18 +66,26 @@
       {% endfor %}
     ];
 
-    function showToast(msg, type = 'info') {
+    function showToast(msg, type = 'info', action = null) {
       const container = document.getElementById('toastContainer');
       if (!container) return;
       const t = document.createElement('div');
       t.className = `desktop-toast ${type}`;
       t.innerHTML = `<span>${msg}</span>`;
+      if (action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary btn-xs';
+        button.textContent = action.label;
+        button.onclick = () => { t.remove(); action.run(); };
+        t.append(button);
+      }
       container.appendChild(t);
       setTimeout(() => {
         t.style.opacity = '0';
         t.style.transform = 'translateY(10px)';
         setTimeout(() => t.remove(), 250);
-      }, 3500);
+      }, action ? 8000 : 3500);
     }
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -528,6 +536,7 @@
 <script src="{{ static_v('js/desktop/code.js') }}"></script>
 <script src="{{ static_v('js/desktop/media.js') }}"></script>
 <script src="{{ static_v('js/desktop/procuniverse.js') }}"></script>
+<script src="{{ static_v('js/desktop/jobs.js') }}"></script>
 <script src="{{ static_v('js/desktop/taskmanager.js') }}"></script>
 <script src="{{ static_v('js/desktop/nginx.js') }}"></script>
 <script src="{{ static_v('js/desktop/apache.js') }}"></script>

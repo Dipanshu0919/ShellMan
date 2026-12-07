@@ -229,7 +229,7 @@ class MySql:
             'echo "ACTIVE:$(systemctl is-active mysql mariadb mysqld 2>/dev/null | grep -c "^active")"; '
             'if [ -n "$B" ]; then "$B" --version 2>/dev/null; else echo NOCLIENT; fi'
         )
-        code, out, err = ssh_manager.execute(server, cmd, timeout=8)
+        code, out, err = ssh_manager.execute_read(server, cmd, timeout=8)
         lines = [l.strip() for l in out.splitlines() if l.strip()]
         active = bool(lines and lines[0].startswith('ACTIVE:') and lines[0] != 'ACTIVE:0')
         ver = lines[1] if len(lines) > 1 and lines[1] != 'NOCLIENT' else ''
@@ -361,7 +361,7 @@ class Postgres:
     def status(cls, server) -> Dict[str, Any]:
         cmd = ('echo "ACTIVE:$(systemctl is-active postgresql 2>/dev/null | grep -c "^active")"; '
                'psql --version 2>/dev/null || echo NOCLIENT')
-        code, out, err = ssh_manager.execute(server, cmd, timeout=8)
+        code, out, err = ssh_manager.execute_read(server, cmd, timeout=8)
         lines = [l.strip() for l in out.splitlines() if l.strip()]
         active = bool(lines and lines[0].startswith('ACTIVE:') and lines[0] != 'ACTIVE:0')
         ver = lines[1] if len(lines) > 1 and lines[1] != 'NOCLIENT' else ''

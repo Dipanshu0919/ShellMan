@@ -14,7 +14,7 @@ class FirewallService:
     def get_ufw_status(self, server) -> Dict[str, Any]:
         """Parses numbered UFW status and default policies."""
         cmd = "sudo ufw status numbered 2>/dev/null || ufw status numbered 2>/dev/null"
-        exit_code, stdout, stderr = ssh_manager.execute(server, cmd, timeout=10)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, cmd, timeout=10)
         output = stdout.strip()
 
         if "Status: inactive" in output or not output:
@@ -34,7 +34,7 @@ class FirewallService:
 
         # Check default policies
         policy_cmd = "sudo ufw status verbose 2>/dev/null | grep -i 'Default:' || true"
-        _, p_stdout, _ = ssh_manager.execute(server, policy_cmd, timeout=5)
+        _, p_stdout, _ = ssh_manager.execute_read(server, policy_cmd, timeout=5)
         default_policy = p_stdout.strip()
 
         return {
@@ -136,7 +136,7 @@ class FirewallService:
     def get_fail2ban_status(self, server) -> Dict[str, Any]:
         """Detects fail2ban service and queries active jails with banned IP list."""
         check_cmd = "if command -v fail2ban-client >/dev/null 2>&1; then sudo fail2ban-client status 2>/dev/null; else echo 'NOT_INSTALLED'; fi"
-        exit_code, stdout, stderr = ssh_manager.execute(server, check_cmd, timeout=8)
+        exit_code, stdout, stderr = ssh_manager.execute_read(server, check_cmd, timeout=8)
         output = stdout.strip()
 
         if "NOT_INSTALLED" in output:
@@ -169,7 +169,7 @@ class FirewallService:
         all_banned = []
         for jail in jails:
             j_cmd = f"sudo fail2ban-client status {shlex.quote(jail)} 2>/dev/null"
-            _, j_out, _ = ssh_manager.execute(server, j_cmd, timeout=5)
+            _, j_out, _ = ssh_manager.execute_read(server, j_cmd, timeout=5)
             
             cur_banned = 0
             cur_match = re.search(r'Currently banned:\s*(\d+)', j_out)

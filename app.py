@@ -87,6 +87,7 @@ def create_app(config_class=Config):
     from routes.actions import actions_bp
     from routes.sync import sync_bp
     from routes.cron import cron_bp
+    from routes.activity import activity_bp
     from routes.git import git_bp
     from routes.domains import domains_bp
     from routes.ssh_diag import ssh_diag_bp
@@ -118,6 +119,7 @@ def create_app(config_class=Config):
     app.register_blueprint(actions_bp)
     app.register_blueprint(sync_bp)
     app.register_blueprint(cron_bp)
+    app.register_blueprint(activity_bp)
     app.register_blueprint(git_bp)
     app.register_blueprint(domains_bp)
     app.register_blueprint(ssh_diag_bp)

@@ -4,6 +4,11 @@
  */
 
 window.SHELLMAN_APPS = [
+  { id: 'jobs', title: 'Jobs & Config History', shortTitle: 'Jobs', category: 'system',
+    desc: 'Track operations, review config changes and restore revisions.',
+    gradient: 'linear-gradient(145deg,#24525a,#153d4c)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="m7 9 1 1 2-3m2 2h5m-10 6 1 1 2-3m2 2h5"/></svg>',
+    defaultDock: false, defaultDesktop: true },
   {
     id: 'overview',
     title: 'System Overview',
@@ -270,7 +275,7 @@ const DesktopCustomizer = {
   // A read-only account only gets the apps that just look.
   VIEWER_APPS: ['overview', 'processes', 'services', 'logs', 'hardware', 'network', 'docker', 'fleet', 'settings'],
   // Apps added after a person saved their own layout are appended once, so they do not stay invisible.
-  NEW_APPS: ['fleet'],
+  NEW_APPS: ['fleet', 'jobs'],
 
   isViewer() {
     return !!(window.DesktopConfig && window.DesktopConfig.userRole === 'viewer');
@@ -686,6 +691,131 @@ const DesktopDock = {
     }
   },
 
+  appWindows(appId) {
+    return Array.from(window.WindowManager?.windows.values() || [])
+      .filter(win => win.appId === appId && !win.isClosing)
+      .sort((a, b) => Number(b.el.style.zIndex || 0) - Number(a.el.style.zIndex || 0));
+  },
+
+  // Paint the visible window into a small canvas without mounting a second app.
+  captureThumbnail(win) {
+    const body = win.bodyEl;
+    const bounds = body.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return win.dockThumbnail;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(480 / bounds.width, 300 / bounds.height);
+    canvas.width = Math.max(1, Math.round(bounds.width * scale));
+    canvas.height = Math.max(1, Math.round(bounds.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return win.dockThumbnail;
+    ctx.scale(scale, scale);
+    ctx.translate(-bounds.left, -bounds.top);
+    let remaining = 1400;
+    const range = document.createRange();
+    function paint(el) {
+      if (--remaining < 0) return;
+      const r = el.getBoundingClientRect();
+      if (r.bottom <= bounds.top || r.top >= bounds.bottom || r.right <= bounds.left || r.left >= bounds.right) return;
+      const css = getComputedStyle(el);
+      if (css.display === 'none' || css.opacity === '0') return;
+      ctx.save();
+      ctx.globalAlpha *= Number(css.opacity);
+      ctx.fillStyle = css.backgroundColor;
+      ctx.fillRect(r.left, r.top, r.width, r.height);
+      if (parseFloat(css.borderBottomWidth)) {
+        ctx.fillStyle = css.borderBottomColor;
+        ctx.fillRect(r.left, r.bottom - parseFloat(css.borderBottomWidth), r.width, parseFloat(css.borderBottomWidth));
+      }
+      if (css.overflowX !== 'visible' || css.overflowY !== 'visible') {
+        ctx.beginPath();
+        ctx.rect(r.left, r.top, r.width, r.height);
+        ctx.clip();
+      }
+      if (el.matches('canvas,img,video')) {
+        try { ctx.drawImage(el, r.left, r.top, r.width, r.height); } catch (_) { /* Media may still be loading. */ }
+      } else if (!el.matches('input,textarea,iframe,script,style,select,[contenteditable=true]')) {
+        for (const child of el.childNodes) {
+          if (remaining <= 0) break;
+          if (child.nodeType === Node.ELEMENT_NODE) paint(child);
+          else if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
+            range.selectNodeContents(child);
+            const line = range.getClientRects()[0];
+            if (!line) continue;
+            ctx.fillStyle = css.color;
+            ctx.font = css.fontWeight + ' ' + css.fontSize + ' ' + css.fontFamily;
+            ctx.textBaseline = 'middle';
+            ctx.fillText(child.textContent.trim().slice(0, 200), line.left, line.top + line.height / 2, Math.max(1, line.width));
+          }
+        }
+      }
+      ctx.restore();
+    }
+    paint(body);
+    win.dockThumbnail = canvas;
+    return canvas;
+  },
+
+  showWindowPreview(item, focusFirst = false) {
+    const windows = this.appWindows(item.dataset.app);
+    if (!windows.length) return false;
+    const panel = this.previewPanel;
+    panel.replaceChildren();
+    const heading = document.createElement('strong');
+    heading.textContent = `${item.dataset.tooltip} · ${windows.length} ${windows.length === 1 ? 'window' : 'windows'}`;
+    panel.appendChild(heading);
+    const cards = document.createElement('div');
+    cards.className = 'dock-preview-cards';
+    panel.style.setProperty('--preview-columns', Math.min(windows.length, 3));
+    panel.appendChild(cards);
+    for (const win of windows) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'dock-preview-card';
+      const title = document.createElement('strong');
+      title.textContent = win.titleEl?.textContent || win.title;
+      title.title = title.textContent;
+      const stage = document.createElement('span');
+      stage.className = 'dock-preview-stage';
+      stage.setAttribute('aria-hidden', 'true');
+      const thumbnail = win.isMinimized ? win.dockThumbnail : this.captureThumbnail(win);
+      if (thumbnail) stage.appendChild(thumbnail);
+      else stage.textContent = title.textContent;
+      const status = document.createElement('small');
+      const state = win.isMinimized ? 'Minimized' : WindowManager.activeWindowId === win.id ? 'Active' : 'Open';
+      status.textContent = `${state}${window.Workspaces && win.ws != null ? ` · Desktop ${win.ws + 1}` : ''}`;
+      card.append(stage, title);
+      const context = win.bodyEl?.querySelector('[aria-current="page"], [role="tab"][aria-selected="true"], .mail-tab-btn.active, .bc-segment:last-child');
+      if (context?.textContent.trim()) {
+        const detail = document.createElement('span');
+        detail.className = 'dock-preview-context';
+        detail.textContent = context.textContent.trim().slice(0, 100);
+        card.appendChild(detail);
+      }
+      card.appendChild(status);
+      card.onclick = () => {
+        if (!WindowManager.windows.has(win.id)) return this.hideWindowPreview();
+        this.hideWindowPreview();
+        if (win.isMinimized) WindowManager.restoreWindow(win.id);
+        WindowManager.focusWindow(win.id);
+      };
+      cards.appendChild(card);
+    }
+    this.previewAnchor = item;
+    panel.hidden = false;
+    const r = item.getBoundingClientRect();
+    panel.style.left = Math.max(6, Math.min(innerWidth - panel.offsetWidth - 6,
+      r.left + (r.width - panel.offsetWidth) / 2)) + 'px';
+    panel.style.top = Math.max(6, r.top - panel.offsetHeight - 10) + 'px';
+    if (focusFirst) cards.firstElementChild?.focus();
+    return true;
+  },
+
+  hideWindowPreview() {
+    clearTimeout(this.previewTimer);
+    if (this.previewPanel) this.previewPanel.hidden = true;
+    this.previewAnchor = null;
+  },
+
   // Name label above the hovered icon. It is a fixed-position element, so a scrolling or narrow dock cannot clip it.
   initTooltip() {
     if (!this.dockEl || this._tipWired) return;
@@ -697,22 +827,65 @@ const DesktopDock = {
       tip.className = 'dock-tip';
       document.body.appendChild(tip);
     }
-    const hide = () => tip.classList.remove('show');
-    this.dockEl.addEventListener('pointerover', (e) => {
-      if (e.pointerType && e.pointerType !== 'mouse') return;
-      const it = e.target.closest && e.target.closest('.dock-item[data-tooltip]');
-      if (!it || !this.dockEl.contains(it)) return;
-      tip.textContent = it.dataset.tooltip;
+    const panel = document.createElement('section');
+    panel.className = 'dock-window-preview';
+    panel.setAttribute('aria-label', 'Open windows');
+    panel.hidden = true;
+    document.body.appendChild(panel);
+    this.previewPanel = panel;
+    const leave = () => {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = setTimeout(() => this.hideWindowPreview(), 220);
+    };
+    panel.onpointerenter = () => clearTimeout(this.previewTimer);
+    panel.onpointerleave = leave;
+    panel.onkeydown = event => {
+      if (event.key === 'Escape') {
+        const anchor = this.previewAnchor;
+        this.hideWindowPreview();
+        anchor?.focus();
+      }
+    };
+    this.dockEl.addEventListener('pointerover', event => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      const item = event.target.closest('.dock-item[data-tooltip]');
+      if (!item || item.contains(event.relatedTarget)) return;
+      clearTimeout(this.previewTimer);
+      if (item === this.previewAnchor) return;
+      this.hideWindowPreview();
+      if (this.appWindows(item.dataset.app).length) {
+        tip.classList.remove('show');
+        this.previewTimer = setTimeout(() => this.showWindowPreview(item), 300);
+        return;
+      }
+      tip.textContent = item.dataset.tooltip;
       tip.classList.add('show');
-      const r = it.getBoundingClientRect(), w = tip.offsetWidth;
-      tip.style.left = Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px';
+      const r = item.getBoundingClientRect(), w = tip.offsetWidth;
+      tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px';
       tip.style.top = Math.max(4, r.top - tip.offsetHeight - 14) + 'px';
     });
-    this.dockEl.addEventListener('pointerout', (e) => {
-      const to = e.relatedTarget;
-      if (!to || !to.closest || !to.closest('.dock-item[data-tooltip]')) hide();
+    this.dockEl.addEventListener('pointerout', event => {
+      const item = event.target.closest('.dock-item[data-tooltip]');
+      if (!item || item.contains(event.relatedTarget)) return;
+      tip.classList.remove('show');
+      leave();
     });
-    ['pointerdown', 'dragstart', 'wheel'].forEach(ev => this.dockEl.addEventListener(ev, hide, { passive: true }));
+    this.dockEl.addEventListener('keydown', event => {
+      const item = event.target.closest('.dock-item[data-app]');
+      if (!item) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        this.handleDockClick(item.dataset.app, true);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        this.showWindowPreview(item, true);
+      }
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!panel.contains(event.target) && !this.dockEl.contains(event.target)) this.hideWindowPreview();
+    });
+    window.addEventListener('resize', () => this.hideWindowPreview());
+    this.dockEl.addEventListener('dragstart', () => this.hideWindowPreview());
   },
 
   // ── Auto-hide: dock slides away while any visible window is maximized; hover the bottom
@@ -837,7 +1010,7 @@ const DesktopDock = {
 
   dockItemHtml(app, temp) {
     return `
-      <div class="dock-item${temp ? ' dock-temp' : ''}"${temp ? '' : ' draggable="true"'} data-app="${app.id}" data-tooltip="${app.title}" onclick="DesktopDock.handleDockClick('${app.id}')" oncontextmenu="DesktopDock.handleContextMenu(event, '${app.id}')">
+      <div class="dock-item${temp ? ' dock-temp' : ''}"${temp ? '' : ' draggable="true"'} role="button" tabindex="0" aria-label="${escapeHtml(app.title)}" data-app="${app.id}" data-tooltip="${app.title}" onclick="DesktopDock.handleDockClick('${app.id}')" oncontextmenu="DesktopDock.handleContextMenu(event, '${app.id}')">
         <div class="dock-tile" style="background: ${app.gradient};">
           ${app.icon}
         </div>
@@ -945,6 +1118,7 @@ const DesktopDock = {
   updateRunningIndicators(windows, activeId) {
     this.applyAutoHide();
     if (!this.dockEl) return;
+    if (this.previewAnchor) this.hideWindowPreview();
     // an unpinned app opened or closed: rebuild the dock (render() calls us again)
     if (this.syncTemp(windows)) { this.render(); return; }
     const runningAppIds = new Set();
@@ -994,7 +1168,7 @@ const DesktopDock = {
     }
   },
 
-  handleDockClick(appId) {
+  handleDockClick(appId, byKeyboard = false) {
     if (this.isHandlingClick) return;
     this.isHandlingClick = true;
     setTimeout(() => { this.isHandlingClick = false; }, 280);
@@ -1004,10 +1178,14 @@ const DesktopDock = {
 
     if (!window.WindowManager) return;
 
-    let existingWin = null;
-    window.WindowManager.windows.forEach(w => {
-      if (w.appId === appId && !existingWin) existingWin = w;
-    });
+    const windows = this.appWindows(appId);
+    if (windows.length > 1) {
+      const item = Array.from(this.dockEl.querySelectorAll('.dock-item[data-app]')).find(entry => entry.dataset.app === appId);
+      if (item && this.previewPanel) this.showWindowPreview(item, byKeyboard);
+      return;
+    }
+    this.hideWindowPreview();
+    const existingWin = windows[0];
 
     if (existingWin) {
       if (existingWin.isMinimized) {

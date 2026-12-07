@@ -328,6 +328,7 @@ class DesktopWindowManager {
     const win = this.windows.get(id);
     if (!win || win.isMinimized || win.isClosing) return;
 
+    window.DesktopDock?.captureThumbnail(win);
     win.isMinimized = true;
     win.el.classList.add('minimizing');
     if (win.taskbarPill) {

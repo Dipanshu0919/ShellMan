@@ -4,13 +4,12 @@
  */
 
 DesktopAppsController.prototype.launchFiles = function (params = {}) {
-    if (!params.path) {
-      const existing = WindowManager.getWindowByAppId('files');
-      if (existing) {
-        if (existing.isMinimized) WindowManager.restoreWindow(existing.id);
-        WindowManager.focusWindow(existing.id);
-        return existing;
-      }
+    const existing = WindowManager.getWindowByAppId('files');
+    if (existing) {
+      if (existing.isMinimized) WindowManager.restoreWindow(existing.id);
+      WindowManager.focusWindow(existing.id);
+      if (params.path) existing.openDirectory?.(params.path);
+      return existing;
     }
 
     const fileWinId = 'files_' + Date.now();
@@ -21,18 +20,19 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
     //    Opens /api/tasks/<task_id>/progress and updates a live
     //    toast with transferred / total bytes and percentage.
     // ─────────────────────────────────────────────────────────────
-    function streamTaskProgress(taskId, title, successMsg, onComplete, cancellable = true) {
-      const toastId = 'sse_toast_' + Date.now();
+    function streamTaskProgress(taskId, title, successMsg, onComplete, cancellable = true, snapshot = false, background = {}) {
+      const toastId = 'sse_toast_' + taskId;
       const toast = document.createElement('div');
       toast.id = toastId;
       toast.className = 'desktop-toast info';
-      toast.style.cssText = 'flex-direction:column; align-items:flex-start; gap:6px; min-width:340px;';
+      toast.style.cssText = 'flex-direction:column; align-items:flex-start; gap:6px; width:min(340px,calc(100vw - 32px));';
       toast.innerHTML = `
         <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
-          <span style="font-weight:600; font-size:0.8rem; color:var(--text-primary);">${title}</span>
+          <span style="font-weight:600; font-size:0.8rem; color:var(--text-primary);overflow-wrap:anywhere;">${escapeHtml(title)}</span>
           <span style="display:inline-flex; align-items:center; gap:8px;">
             <span class="sse-percent" style="font-family:var(--font-mono); font-size:0.75rem; color:var(--sm-accent);">0%</span>
-            ${cancellable ? '<button type="button" class="sse-cancel" title="Cancel" style="background:none;border:0;color:var(--text-muted);cursor:pointer;font-size:1rem;line-height:1;padding:0 2px;">&times;</button>' : ''}
+            ${background.cancelUrl ? '<button type="button" class="btn btn-ghost btn-xs sse-jobs">Jobs</button>' : ''}
+            ${cancellable ? '<button type="button" class="btn btn-secondary btn-xs sse-cancel">Cancel</button>' : ''}
           </span>
         </div>
         <div style="width:100%; height:5px; background:rgba(var(--wash),0.08); border-radius:3px; overflow:hidden;">
@@ -44,12 +44,32 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
       if (tc) tc.appendChild(toast);
 
       const fxBeam = window.ShellmanFX ? window.ShellmanFX.files.beam(title, fileWinId) : null;
-      const eventSource = new EventSource(`/api/tasks/${taskId}/progress`);
+      const url = `/api/tasks/${taskId}/progress`;
+      let closed = false;
+      let timer;
+      const eventSource = snapshot ? null : new EventSource(url);
+      const closeProgress = () => {
+        closed = true;
+        clearTimeout(timer);
+        clearInterval(stallCheck);
+        if (eventSource) eventSource.close();
+      };
       const cancelBtn = toast.querySelector('.sse-cancel');
-      if (cancelBtn) cancelBtn.onclick = () => {
-        fetch(`/api/tasks/${taskId}/cancel`, { method: 'POST', keepalive: true }).catch(() => {});
+      const jobsBtn = toast.querySelector('.sse-jobs');
+      if (jobsBtn) jobsBtn.onclick = () => DesktopApps.launch('jobs');
+      if (cancelBtn) cancelBtn.onclick = async () => {
+        if (background.cancelUrl && background.confirmCancel && !await DesktopModal.confirm({
+          title: 'Cancel extraction?', message: 'Files already extracted may remain in the destination.', confirmText: 'Cancel extraction'
+        })) return;
         cancelBtn.disabled = true;
         const st = toast.querySelector('.sse-status'); if (st) st.textContent = 'Cancelling...';
+        try {
+          const response = await window.fetch(background.cancelUrl || `/api/tasks/${taskId}/cancel`, { method: 'POST', keepalive: true });
+          if (!response.ok) throw new Error('Could not cancel the job.');
+        } catch (error) {
+          cancelBtn.disabled = false;
+          window.showToast?.(escapeHtml(error.message), 'error');
+        }
       };
 
       let lastTransferred = 0;
@@ -66,10 +86,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         }
       }, 1000);
 
-      eventSource.onmessage = (event) => {
+      const render = (data) => {
         try {
-          const data = JSON.parse(event.data);
           if (data.status === 'waiting') return;
+          background.onUpdate?.(data);
           if (fxBeam) fxBeam.tick(data);
 
           if (data.transferred !== lastTransferred) {
@@ -86,7 +106,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           const statEl = toast.querySelector('.sse-status');
 
           if (data.total > 0) {
-            const percent = Math.min(100, Math.round((data.transferred / data.total) * 100));
+            const percent = Math.min(data.status === 'done' ? 100 : 99, Math.floor((data.transferred / data.total) * 100));
             const totalMB = (data.total / 1048576).toFixed(2);
             if (pctEl) pctEl.textContent = `${percent}%`;
             if (barEl) { barEl.style.width = `${percent}%`; barEl.style.opacity = '1'; }
@@ -95,12 +115,15 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             // total unknown (e.g. compression): show real bytes written, no fake percent
             if (pctEl) pctEl.textContent = '…';
             if (barEl) { barEl.style.width = '100%'; barEl.style.opacity = '0.35'; }
-            if (statEl && !stallShown) statEl.textContent = `${transferredMB} MB written`;
+            if (statEl && !stallShown) statEl.textContent = `${transferredMB} MB processed`;
+          }
+          if (data.status === 'queued' || data.status === 'cancelling') {
+            if (pctEl) pctEl.textContent = '…';
+            if (statEl) statEl.textContent = data.status === 'queued' ? 'Queued' : 'Cancelling…';
           }
 
           if (data.status === 'cancelled') {
-            clearInterval(stallCheck);
-            eventSource.close();
+            closeProgress();
             toast.className = 'desktop-toast info';
             toast.innerHTML = `<div style="font-weight:600; color:var(--text-secondary);">Cancelled</div>`;
             setTimeout(() => toast.remove(), 2500);
@@ -109,32 +132,43 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
 
           if (data.status === 'done') {
             if (fxBeam) fxBeam.done();
-            clearInterval(stallCheck);
-            eventSource.close();
+            closeProgress();
             toast.className = 'desktop-toast success';
             toast.innerHTML = `<div style="font-weight:600; color:var(--c-ok);">✓ ${successMsg || 'Completed successfully!'}</div>`;
             setTimeout(() => toast.remove(), 3000);
             if (onComplete) onComplete();
           } else if (data.status === 'error') {
-            clearInterval(stallCheck);
-            eventSource.close();
+            closeProgress();
             toast.className = 'desktop-toast error';
-            toast.innerHTML = `<div style="font-weight:600; color:var(--c-bad);">✗ Failed: ${data.error || 'Unknown error'}</div>`;
+            toast.innerHTML = `<div style="font-weight:600; color:var(--c-bad);">✗ Failed: ${escapeHtml(data.error || 'Unknown error')}</div>`;
             setTimeout(() => toast.remove(), 5000);
           }
         } catch (_) {}
       };
 
-      eventSource.onerror = () => {
-        clearInterval(stallCheck);
-        eventSource.close();
-        toast.remove();
+      if (snapshot) {
+        const poll = async () => {
+          try {
+            const response = await window.fetch(url + '?snapshot=1', { cache: 'no-store' });
+            if (!closed && response.ok) render(await response.json());
+            else if (!closed && [401, 403, 404].includes(response.status)) {
+              closeProgress();
+              toast.remove();
+            }
+          } catch (_) {}
+          if (!closed) timer = setTimeout(poll, background.cancelUrl ? 1200 : 500);
+        };
+        poll();
+      } else {
+        eventSource.onmessage = (event) => render(JSON.parse(event.data));
+        eventSource.onerror = () => { closeProgress(); toast.remove(); };
+      }
+      return (error) => {
+        if (!closed) render({ status: error === 'Cancelled' ? 'cancelled' : 'error', error, transferred: 0, total: 0 });
       };
     }
 
-    const startProgressToast = (taskId, title, successMsg, onComplete, cancellable = true) => {
-      streamTaskProgress(taskId, title, successMsg, onComplete, cancellable);
-    };
+    const startProgressToast = (...args) => streamTaskProgress(...args);
 
     const downloadFile = (filePath) => {
       window.location.href = `/api/servers/${this.serverId}/files/download?path=${encodeURIComponent(filePath)}`;
@@ -160,6 +194,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               <button class="btn btn-ghost btn-sm" id="fwdBtn_${fileWinId}" title="Forward (Alt+Right)"><svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></button>
               <button class="btn btn-ghost btn-sm" id="upBtn_${fileWinId}" title="Up"><svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg></button>
               <button class="btn btn-ghost btn-sm" id="refreshBtn_${fileWinId}" title="Refresh"><svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+
 
               <!-- Breadcrumb / Editable Address Bar -->
               <div class="files-address-bar" id="addressWrap_${fileWinId}" style="display:flex; align-items:center; background:var(--bg-system); border:1px solid var(--border-subtle); border-radius:var(--radius-xs); padding:0.18rem 0.5rem; flex:1; max-width:440px; cursor:text; overflow:hidden;">
@@ -227,9 +262,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           <!-- Split Body: Places Sidebar + File Viewport + Properties Panel -->
           <div id="splitBody_${fileWinId}" style="display:flex; flex:1; overflow:hidden; position:relative;">
             <!-- Places Sidebar -->
-            <aside class="files-places-sidebar" style="width:170px; background:var(--bg-surface); border-right:1px solid var(--border-subtle); display:flex; flex-direction:column; overflow-y:auto; flex-shrink:0;">
+            <aside class="files-places-sidebar" id="places_${fileWinId}" aria-label="Favorites" style="width:170px; background:var(--bg-surface); border-right:1px solid var(--border-subtle); display:flex; flex-direction:column; overflow-y:auto; flex-shrink:0;">
               <div class="places-section" style="padding:0.5rem 0.4rem;">
                 <div class="places-title" style="font-size:0.68rem; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); padding:0.25rem 0.5rem;">Favorites</div>
+                <button type="button" class="btn btn-ghost btn-xs files-place-link files-open-last" disabled>Open last directory</button>
                 <div class="places-item" data-path="~" style="display:flex; align-items:center; gap:0.45rem; padding:0.35rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-xs); cursor:pointer; color:var(--text-secondary);"><svg style="width:13px;height:13px;color:var(--sm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home (~)</div>
                 <div class="places-item" data-path="/" style="display:flex; align-items:center; gap:0.45rem; padding:0.35rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-xs); cursor:pointer; color:var(--text-secondary);"><svg style="width:13px;height:13px;color:var(--text-muted);" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>Root (/)</div>
                 <div class="places-item" data-path="/var/www" style="display:flex; align-items:center; gap:0.45rem; padding:0.35rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-xs); cursor:pointer; color:var(--text-secondary);"><svg style="width:13px;height:13px;color:var(--c-ok2);" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>Web (/var/www)</div>
@@ -237,6 +273,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                 <div class="places-item" data-path="/var/log" style="display:flex; align-items:center; gap:0.45rem; padding:0.35rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-xs); cursor:pointer; color:var(--text-secondary);"><svg style="width:13px;height:13px;color:var(--c-violet);" viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line></svg>Logs (/var/log)</div>
                 <div class="places-item" data-path="/opt" style="display:flex; align-items:center; gap:0.45rem; padding:0.35rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-xs); cursor:pointer; color:var(--text-secondary);"><svg style="width:13px;height:13px;color:var(--c-violet);" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>Opt (/opt)</div>
                 <div class="places-item" data-path="/tmp" style="display:flex; align-items:center; gap:0.45rem; padding:0.35rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-xs); cursor:pointer; color:var(--text-secondary);"><svg style="width:13px;height:13px;color:var(--sm-text-4);" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path></svg>Temp (/tmp)</div>
+                <div class="files-custom-places"></div>
+                <button type="button" class="btn btn-secondary btn-xs files-add-place">Add location</button>
               </div>
             </aside>
 
@@ -369,12 +407,15 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             return c * dir;
           });
         };
-        let selectedPaths = new Set();
+        const selectedPaths = new Set();
+        let visiblePaths = [];
+        let selectionAnchor = null;
         let historyBack = [];
         let historyFwd = [];
         let isPropsOpen = true;
         let activeListAbort = null;
         let activeStatAbort = null;
+        let statTimer;
 
         const getTypeDescription = (item) => {
           if (item.is_dir) return 'Folder';
@@ -535,6 +576,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           return l.endsWith('.zip') || l.endsWith('.tar.gz') || l.endsWith('.tgz') || l.endsWith('.tar') || l.endsWith('.gz');
         };
 
+        const isDocumentPreview = name => /\.pdf$/i.test(name);
+        const canPreview = name => isImage(name) || isDocumentPreview(name);
         const isImage = (name) => {
           const ext = (name.split('.').pop() || '').toLowerCase();
           return ['png', 'jpg', 'jpeg', 'jpe', 'jfif', 'gif', 'svg', 'webp', 'apng', 'ico', 'bmp', 'tif', 'tiff', 'avif', 'heic', 'heif'].includes(ext);
@@ -1147,8 +1190,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               icon,
               target_type: targetType,
               output_target: outputTarget,
-              require_confirm: requireConfirm,
-              server_id: null
+              require_confirm: requireConfirm
             };
 
             try {
@@ -1373,7 +1415,14 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         };
 
         const updatePropertiesPane = () => {
+          clearTimeout(statTimer);
+          activeStatAbort?.abort();
+          activeStatAbort = null;
           if (!propsContent) return;
+          if (activeListAbort) {
+            propsContent.textContent = 'Loading folder…';
+            return;
+          }
           const count = selectedPaths.size;
 
           if (count === 1) {
@@ -1384,7 +1433,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             const iconHtml = renderItemIcon(item, 34);
             const typeDesc = getTypeDescription(item);
             const isDir = !!item.is_dir;
-            const isImg = isImage(item.name);
+            const isImg = canPreview(item.name);
             const isArch = isArchive(item.name);
 
             propsContent.innerHTML = `
@@ -1476,7 +1525,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                     ${isImg ? `
                       <button class="props-action-btn" id="propBtn_preview_${fileWinId}" style="color:var(--sm-accent);">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                        <span>Preview Image</span>
+                        <span>Preview</span>
                       </button>
                     ` : ''}
                     <button class="props-action-btn" id="propBtn_code_${fileWinId}">
@@ -1540,22 +1589,22 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
 
             // Asynchronously fetch folder item count if directory and not already cached
             if (isDir && item.items_count === undefined) {
-              if (activeStatAbort) {
-                try { activeStatAbort.abort(); } catch (_) {}
-              }
-              activeStatAbort = new AbortController();
-              const reqPath = item.path;
-              fetch(`/api/servers/${this.serverId}/files/stat?path=${encodeURIComponent(reqPath)}`, {
-                signal: activeStatAbort.signal
-              })
-                .then(r => r.json())
-                .then(res => {
-                  if (res.success && res.data && reqPath === item.path) {
-                    item.items_count = res.data.items_count;
-                    const countEl = propsContent.querySelector(`#propsItemCount_${fileWinId}`);
-                    if (countEl) countEl.textContent = res.data.items_count !== null ? `${res.data.items_count} items` : '-';
-                  }
-                }).catch(() => {});
+              statTimer = setTimeout(async () => {
+                const controller = new AbortController();
+                activeStatAbort = controller;
+                try {
+                  const response = await fetch(`/api/servers/${this.serverId}/files/stat?path=${encodeURIComponent(item.path)}`, { signal: controller.signal });
+                  const res = await response.json();
+                  if (controller.signal.aborted || !res.success || !res.data) return;
+                  item.items_count = res.data.items_count;
+                  const countEl = propsContent.querySelector(`#propsItemCount_${fileWinId}`);
+                  if (countEl) countEl.textContent = item.items_count == null ? '-' : `${item.items_count} items`;
+                } catch (_) {
+                  // The optional count may be unavailable.
+                } finally {
+                  if (activeStatAbort === controller) activeStatAbort = null;
+                }
+              }, 300);
             }
 
             const wire = (id, fn) => {
@@ -1704,7 +1753,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             wire('propBtn_batch_dl', () => downloadItemsAsArchive(selectedList, 'selected_files.tar.gz'));
             if (hasArchives) {
               wire('propBtn_batch_extract', () => {
-                selItems.filter(i => isArchive(i.name)).forEach(i => extractArchive(i.path, currentPath));
+                extractArchives(selItems.filter(i => isArchive(i.name)), currentPath);
               });
             }
             wire('propBtn_batch_delete', () => showDeleteModal(selectedList));
@@ -1845,14 +1894,73 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             cb.checked = selectedPaths.has(cb.dataset.path);
           });
           if (selectAllCb) {
-            selectAllCb.checked = (items.length > 0 && selectedPaths.size === items.length);
+            const selected = visiblePaths.filter(path => selectedPaths.has(path)).length;
+            selectAllCb.checked = selected > 0 && selected === visiblePaths.length;
+            selectAllCb.indeterminate = selected > 0 && selected < visiblePaths.length;
           }
 
           updatePropertiesPane();
         };
 
-        const loadDir = async (path, pushToHistory = true) => {
-          if (!path) return;
+        const places = bodyEl.querySelector('.files-places-sidebar');
+        const customPlaces = places.querySelector('.files-custom-places');
+        const openLast = places.querySelector('.files-open-last');
+        const preferencesUrl = `/api/servers/${this.serverId}/files/preferences`;
+        let lastDirectory = null;
+        let favorites = [];
+        let directoryLoaded = false;
+        let lastDirectoryWrites = Promise.resolve();
+        const syncLastDirectory = () => {
+          openLast.disabled = !lastDirectory;
+          openLast.title = lastDirectory || 'No directory opened on this server yet';
+        };
+        const preferenceRequest = async (path = '', method = 'GET', data) => {
+          const response = await window.fetch(preferencesUrl + path, {
+            method, cache: 'no-store',
+            ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
+            keepalive: path === '/last-directory'
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Could not save File Manager preferences.');
+          return result;
+        };
+        const loadPreferences = async () => {
+          const favoritesKey = `shellman_fm_favorites:${this.serverId}`;
+          const lastDirKey = `shellman_fm_last_dir:${this.serverId}`;
+          let legacyFavorites, legacyLast;
+          try {
+            legacyLast = localStorage.getItem(lastDirKey);
+            legacyFavorites = JSON.parse(localStorage.getItem(favoritesKey) || 'null');
+          } catch (_) {}
+          if (!legacyLast && !Array.isArray(legacyFavorites)) return preferenceRequest();
+          const result = await preferenceRequest('/import', 'POST', {
+            last_directory: legacyLast, favorites: Array.isArray(legacyFavorites) ? legacyFavorites : []
+          });
+          try {
+            localStorage.removeItem(favoritesKey);
+            localStorage.removeItem(lastDirKey);
+          } catch (_) {}
+          return result;
+        };
+        const rememberDirectory = (path, onlyIfMissing) => {
+          // Keep successful navigations in order even when their writes take different amounts of time.
+          lastDirectoryWrites = lastDirectoryWrites.then(async () => {
+            await preferencesReady;
+            const result = await preferenceRequest('/last-directory', 'PUT', {path, only_if_missing: onlyIfMissing});
+            lastDirectory = result.last_directory;
+            syncLastDirectory();
+          }).catch(() => window.showToast?.('Could not save the last directory.', 'error'));
+        };
+        const highlightPlaces = () => {
+          places.querySelectorAll('.places-item').forEach(el => {
+            const active = directoryLoaded && el.dataset.path === currentPath;
+            el.classList.toggle('active', active);
+            if (active) el.setAttribute('aria-current', 'location');
+            else el.removeAttribute('aria-current');
+          });
+        };
+        const loadDir = async (path, pushToHistory = true, onlyIfMissing = false) => {
+          if (!path || (activeListAbort && !pushToHistory && path === currentPath)) return;
           // Normalize leading/consecutive slashes
           path = path.trim();
           if (!path.startsWith('~')) {
@@ -1863,7 +1971,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           if (activeListAbort) {
             try { activeListAbort.abort(); } catch (_) {}
           }
-          activeListAbort = new AbortController();
+          const listRequest = new AbortController();
+          activeListAbort = listRequest;
 
           // Abort pending item stat request so it doesn't race
           if (activeStatAbort) {
@@ -1876,6 +1985,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           const previousParentPath = parentPath;
 
           try {
+            stCount.textContent = 'Loading folder…';
+            stPath.textContent = path;
+            visiblePaths = [];
+            selectionAnchor = null;
             selectedPaths.clear();
             updateSelectionUI();
 
@@ -1901,18 +2014,30 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               </div>
             `).join('');
 
-            const resp = await fetch(`/api/servers/${this.serverId}/files/list?path=${encodeURIComponent(path)}`, {
-              signal: activeListAbort.signal
-            });
-            const res = await resp.json();
+            const url = `/api/servers/${this.serverId}/files/list?path=${encodeURIComponent(path)}`;
+            let res;
+            for (let attempt = 0; attempt < 5; attempt++) {
+              if (listRequest.signal.aborted) return;
+              const response = await fetch(url, { signal: listRequest.signal });
+              res = await response.json();
+              if (listRequest.signal.aborted) return;
+              if (response.status !== 503 || !res.busy || attempt === 4) break;
+              stCount.textContent = 'Waiting for an available file connection…';
+              await new Promise(resolve => setTimeout(resolve, Math.min(400 * (2 ** attempt), 2000)));
+            }
+            activeListAbort = null;
             if (!res.success) {
+              stPath.textContent = previousCurrentPath;
               // Restore previous items without getting stuck on skeleton state
               items = previousItems;
               currentPath = previousCurrentPath;
               parentPath = previousParentPath;
               renderViews();
-              updatePropertiesPane();
 
+              if (res.busy) {
+                window.showToast?.('File browsing is busy. Your current folder is still open.', 'info');
+                return;
+              }
               DesktopModal.alert({
                 title: 'Cannot Open Directory',
                 message: res.error || `Failed to open "${path}". Please verify server permissions.`,
@@ -1938,25 +2063,30 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             pathInput.value = currentPath;
             winObj.titleEl.textContent = `Files: ${currentPath} - ${this.serverName}`;
 
-            bodyEl.querySelectorAll('.places-item').forEach(el => {
-              el.classList.toggle('active', el.dataset.path === currentPath);
-            });
+            const firstDirectory = !directoryLoaded;
+            directoryLoaded = true;
+            if (firstDirectory || pushToHistory || currentPath !== previousCurrentPath) {
+              rememberDirectory(currentPath, onlyIfMissing);
+            }
+            highlightPlaces();
 
             renderBreadcrumb(currentPath);
             renderViews();
-            updatePropertiesPane();
             if (window.ShellmanFX && previousCurrentPath && previousCurrentPath !== currentPath) window.ShellmanFX.files.depth(fileWinId, currentPath.length > previousCurrentPath.length && currentPath.startsWith(previousCurrentPath));
           } catch (e) {
-            if (e.name === 'AbortError') return;
+            if (e.name === 'AbortError' || listRequest.signal.aborted) return;
+            activeListAbort = null;
+            stPath.textContent = previousCurrentPath;
             items = previousItems;
             currentPath = previousCurrentPath;
             parentPath = previousParentPath;
             renderViews();
-            updatePropertiesPane();
-            tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:2rem; color:var(--accent-rose);">Error: ${e}</td></tr>`;
-            gridView.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2rem; color:var(--accent-rose);">Error: ${e}</div>`;
+            tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:2rem; color:var(--accent-rose);">Error: ${escapeHtml(e.message || e)}</td></tr>`;
+            gridView.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:2rem; color:var(--accent-rose);">Error: ${escapeHtml(e.message || e)}</div>`;
           }
         };
+
+        winObj.openDirectory = loadDir;
 
         const renderBreadcrumb = (path) => {
           const parts = path.split('/').filter(p => p.length > 0);
@@ -1970,16 +2100,19 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             acc += '/' + parts[i];
             const t = acc;
             const isLast = (i === parts.length - 1);
-            html += `<span style="color:var(--text-muted); opacity:0.4; margin:0 5px; font-size:11px; user-select:none;">›</span><span class="bc-segment" style="cursor:pointer; color:${isLast ? 'var(--text-primary)' : 'var(--text-secondary)'}; font-weight:${isLast ? '600' : '400'};" data-path="${t}">${escapeHtml(parts[i])}</span>`;
+            html += `<span style="color:var(--text-muted); opacity:0.4; margin:0 5px; font-size:11px; user-select:none;">›</span><span class="bc-segment" style="cursor:pointer; color:${isLast ? 'var(--text-primary)' : 'var(--text-secondary)'}; font-weight:${isLast ? '600' : '400'};" data-path="${escapeHtml(t)}">${escapeHtml(parts[i])}</span>`;
           }
           bc.innerHTML = html;
         };
 
         const renderViews = () => {
+          if (activeListAbort) return;
           const q = (bodyEl.querySelector(`#search_${fileWinId}`).value || '').toLowerCase().trim();
           let filtered = showHidden ? items : items.filter(i => !i.name.startsWith('.'));
           if (q) filtered = filtered.filter(i => i.name.toLowerCase().includes(q));
           filtered = sortItems(filtered);
+          visiblePaths = filtered.map(item => item.path);
+          if (!visiblePaths.includes(selectionAnchor)) selectionAnchor = null;
           syncSortUi();
 
           stCount.textContent = `${filtered.length} items`;
@@ -1990,6 +2123,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
 
             if (filtered.length === 0) {
               tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:3rem; color:var(--text-muted);">Folder is empty</td></tr>`;
+              updateSelectionUI();
               return;
             }
 
@@ -1998,9 +2132,9 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               const checked = selectedPaths.has(item.path) ? 'checked' : '';
 
               return `
-                <tr class="file-row ${selectedPaths.has(item.path) ? 'selected' : ''}" style="cursor:pointer; user-select:none;" data-path="${item.path}" data-is-dir="${item.is_dir}">
+                <tr class="file-row ${selectedPaths.has(item.path) ? 'selected' : ''}" style="cursor:pointer; user-select:none;" data-path="${escapeHtml(item.path)}" data-is-dir="${item.is_dir}">
                   <td class="file-cb-cell" style="text-align:center; width:38px; cursor:pointer;">
-                    <input type="checkbox" data-item-cb data-path="${item.path}" ${checked}>
+                    <input type="checkbox" data-item-cb data-path="${escapeHtml(item.path)}" ${checked}>
                   </td>
                   <td>
                     <div style="display:flex; align-items:center; gap:0.55rem; min-width:0;">
@@ -2019,6 +2153,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
 
             if (filtered.length === 0) {
               gridView.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:3rem; color:var(--text-muted);">Folder is empty</div>`;
+              updateSelectionUI();
               return;
             }
 
@@ -2026,12 +2161,12 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               const icon = renderItemIcon(item, 34);
               const isSel = selectedPaths.has(item.path);
               return `
-                <div class="files-grid-item ${isSel ? 'selected' : ''}" data-path="${item.path}" data-is-dir="${item.is_dir}" style="display:flex; flex-direction:column; align-items:center; text-align:center; padding:0.75rem 0.5rem; border-radius:var(--radius-sm); border:1px solid ${isSel ? 'rgba(255, 255, 255, 0.2)' : 'transparent'}; background:${isSel ? 'rgba(255, 255, 255, 0.08)' : 'transparent'}; cursor:pointer; position:relative; user-select:none; transition:all 0.15s ease;">
+                <div class="files-grid-item ${isSel ? 'selected' : ''}" data-path="${escapeHtml(item.path)}" data-is-dir="${item.is_dir}" style="display:flex; flex-direction:column; align-items:center; text-align:center; padding:0.75rem 0.5rem; border-radius:var(--radius-sm); border:1px solid ${isSel ? 'rgba(255, 255, 255, 0.2)' : 'transparent'}; background:${isSel ? 'rgba(255, 255, 255, 0.08)' : 'transparent'}; cursor:pointer; position:relative; user-select:none; transition:all 0.15s ease;">
                   <div class="files-grid-cb-wrap" style="position:absolute; top:4px; left:4px; padding:4px; cursor:pointer;">
-                    <input type="checkbox" data-item-cb data-path="${item.path}" ${isSel ? 'checked' : ''}>
+                    <input type="checkbox" data-item-cb data-path="${escapeHtml(item.path)}" ${isSel ? 'checked' : ''}>
                   </div>
                   <div style="margin-bottom:0.4rem;">${icon}</div>
-                  <div style="font-size:0.75rem; font-weight:500; color:var(--text-primary); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${item.name}</div>
+                  <div style="font-size:0.75rem; font-weight:500; color:var(--text-primary); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</div>
                   <div style="font-size:0.68rem; color:var(--text-muted); font-family:var(--font-mono);">${item.size_formatted}</div>
                 </div>
               `;
@@ -2047,63 +2182,40 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             const p = el.dataset.path;
             const isSel = selectedPaths.has(p);
             el.classList.toggle('selected', isSel);
+            if (el.classList.contains('files-grid-item')) {
+              el.style.background = isSel ? 'rgba(255,255,255,0.08)' : 'transparent';
+              el.style.borderColor = isSel ? 'rgba(255,255,255,0.2)' : 'transparent';
+            }
             const cb = el.querySelector('input[data-item-cb]');
             if (cb) cb.checked = isSel;
           });
           updateSelectionUI();
         };
 
-        const handleItemSelect = (path, isMulti) => {
-          if (isMulti) {
+        const handleItemSelect = (path, event, checkbox = false) => {
+          const additive = event.ctrlKey || event.metaKey;
+          const start = visiblePaths.indexOf(selectionAnchor);
+          const end = visiblePaths.indexOf(path);
+          if (event.shiftKey && start >= 0 && end >= 0) {
+            if (!additive) selectedPaths.clear();
+            for (const entry of visiblePaths.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+              selectedPaths.add(entry);
+            }
+          } else {
+            selectionAnchor = path;
+            if (!additive && !checkbox) selectedPaths.clear();
             if (selectedPaths.has(path)) selectedPaths.delete(path);
             else selectedPaths.add(path);
-          } else {
-            selectedPaths.clear();
-            selectedPaths.add(path);
           }
           updateRowHighlights();
         };
 
-        // Checkbox change listener
-        bodyEl.addEventListener('change', (e) => {
-          const cb = e.target.closest('input[data-item-cb]');
-          if (cb) {
-            const p = cb.dataset.path;
-            if (cb.checked) {
-              selectedPaths.add(p);
-            } else {
-              selectedPaths.delete(p);
-            }
-            updateRowHighlights();
-          }
-        });
-
         bodyEl.addEventListener('click', (e) => {
-          // 1. Checkbox click or Checkbox cell padding click
-          const cb = e.target.closest('input[data-item-cb]');
-          if (cb) {
-            e.stopPropagation();
-            const p = cb.dataset.path;
-            if (cb.checked) {
-              selectedPaths.add(p);
-            } else {
-              selectedPaths.delete(p);
-            }
-            updateRowHighlights();
-            return;
-          }
-
           const cbCell = e.target.closest('.file-cb-cell, .files-grid-cb-wrap');
           if (cbCell) {
             e.stopPropagation();
-            const innerCb = cbCell.querySelector('input[data-item-cb]');
-            if (innerCb) {
-              innerCb.checked = !innerCb.checked;
-              const p = innerCb.dataset.path;
-              if (innerCb.checked) selectedPaths.add(p);
-              else selectedPaths.delete(p);
-              updateRowHighlights();
-            }
+            const cb = cbCell.querySelector('input[data-item-cb]');
+            if (cb) handleItemSelect(cb.dataset.path, e, true);
             return;
           }
 
@@ -2178,7 +2290,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           // 7. Normal row or grid item selection
           const row = e.target.closest('.file-row, .files-grid-item');
           if (row && !e.target.closest('button, a, input')) {
-            handleItemSelect(row.dataset.path, e.ctrlKey || e.metaKey || e.shiftKey);
+            handleItemSelect(row.dataset.path, e);
           }
         });
 
@@ -2190,7 +2302,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             const item = items.find(i => i.path === path);
             if (item && window.ShellmanMedia && ['audio', 'video'].includes(window.ShellmanMedia.kind(item.name))) {
               DesktopApps.launch('media', { path: item.path });
-            } else if (item && isImage(item.name)) {
+            } else if (item && canPreview(item.name)) {
               showImagePreviewModal(item);
             } else if (item && (item.name.endsWith('.db') || item.name.endsWith('.sqlite') || item.name.endsWith('.sqlite3'))) {
               DesktopApps.launch('database', { path });
@@ -2311,10 +2423,95 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         bodyEl.querySelector(`#upBtn_${fileWinId}`).onclick = () => { if (parentPath) loadDir(parentPath); };
         bodyEl.querySelector(`#refreshBtn_${fileWinId}`).onclick = () => loadDir(currentPath, false);
 
-        // Places Sidebar links
-        bodyEl.querySelectorAll('.places-item').forEach(el => {
-          el.onclick = () => loadDir(el.dataset.path);
-        });
+        const renderFavorites = () => {
+          customPlaces.replaceChildren();
+          for (const favorite of favorites) {
+            const row = document.createElement('div');
+            row.className = 'files-favorite-row';
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'btn btn-ghost btn-xs places-item files-place-link';
+            link.dataset.path = favorite.path;
+            link.title = favorite.path;
+            const label = document.createElement('span');
+            label.className = 'files-favorite-label';
+            label.textContent = favorite.name;
+            link.append(label);
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'btn btn-ghost btn-xs';
+            remove.textContent = '×';
+            remove.title = `Remove ${favorite.name} from Favorites`;
+            remove.setAttribute('aria-label', remove.title);
+            remove.onclick = async () => {
+              remove.disabled = true;
+              try {
+                await preferencesReady;
+                const result = await preferenceRequest('/favorites', 'DELETE', {path: favorite.path});
+                favorites = result.favorites;
+                renderFavorites();
+                places.querySelector('.files-add-place').focus();
+              } catch (error) {
+                window.showToast?.(escapeHtml(error.message), 'error');
+                remove.disabled = false;
+              }
+            };
+            row.append(link, remove);
+            customPlaces.append(row);
+          }
+          highlightPlaces();
+        };
+
+        places.onclick = event => {
+          const item = event.target.closest('.places-item[data-path]');
+          if (item) loadDir(item.dataset.path);
+        };
+        openLast.onclick = () => { if (lastDirectory) loadDir(lastDirectory); };
+        places.querySelector('.files-add-place').onclick = () => {
+          const {backdrop} = showModal('Add favorite location', `
+            <div class="form-group">
+              <label class="form-label" for="favoritePath_${fileWinId}">Directory path</label>
+              <input type="text" class="form-control" id="favoritePath_${fileWinId}" placeholder="/var/www" spellcheck="false">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="favoriteName_${fileWinId}">Label (optional)</label>
+              <input type="text" class="form-control" id="favoriteName_${fileWinId}" maxlength="120">
+            </div>
+            <div role="status" class="files-favorite-error"></div>
+          `, async modal => {
+            const input = modal.querySelector(`#favoritePath_${fileWinId}`);
+            const nameInput = modal.querySelector(`#favoriteName_${fileWinId}`);
+            const status = modal.querySelector('[role=status]');
+            const rawPath = input.value.trim().replace(/\/{2,}/g, '/');
+            const path = rawPath === '/' ? rawPath : rawPath.replace(/\/$/, '');
+            if (!/^(\/|~(?:\/|$))/.test(path)) {
+              status.textContent = 'Enter an absolute path or a path starting with ~/.';
+              input.focus();
+              return false;
+            }
+            const name = nameInput.value.trim() || (path.split('/').pop() || path);
+            try {
+              await preferencesReady;
+              const result = await preferenceRequest('/favorites', 'POST', {name, path});
+              favorites = result.favorites;
+              renderFavorites();
+              return true;
+            } catch (error) {
+              status.textContent = error.message;
+              return false;
+            }
+          }, 'Add location');
+          const input = backdrop.querySelector(`#favoritePath_${fileWinId}`);
+          input.value = directoryLoaded ? currentPath : '';
+          input.focus();
+          input.select();
+        };
+        const preferencesReady = loadPreferences().then(result => {
+          lastDirectory = result.last_directory;
+          favorites = result.favorites;
+          syncLastDirectory();
+          renderFavorites();
+        }).catch(() => window.showToast?.('Could not load File Manager preferences.', 'error'));
 
         // Hidden files & Search
         bodyEl.querySelector(`#hiddenBtn_${fileWinId}`).onclick = () => {
@@ -2367,19 +2564,46 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           renderViews();
         };
 
-        // Select All Checkbox
-        if (selectAllCb) {
-          selectAllCb.onchange = () => {
-            if (selectAllCb.checked) {
-              items.forEach(i => selectedPaths.add(i.path));
-            } else {
-              selectedPaths.clear();
+        const selectVisible = (checked) => {
+          selectedPaths.clear();
+          if (checked) visiblePaths.forEach(path => selectedPaths.add(path));
+          selectionAnchor = checked ? visiblePaths[0] : null;
+          updateRowHighlights();
+        };
+        if (selectAllCb) selectAllCb.onchange = () => selectVisible(selectAllCb.checked);
+
+        const fileShortcut = (e) => {
+          if (WindowManager.activeWindowId !== winObj.id || e.defaultPrevented) return;
+          const key = e.key.toLowerCase();
+          const escape = key === 'escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+          const command = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (key === 'a' || key === 'f');
+          if (!escape && !command) return;
+          if (document.querySelector('.desktop-modal-backdrop, .file-modal-backdrop') ||
+              (!winObj.el.contains(e.target) && e.target !== document.body && e.target !== document.documentElement)) return;
+          const search = bodyEl.querySelector(`#search_${fileWinId}`);
+          const editing = e.target.closest('textarea, select, input:not([type="checkbox"]), [contenteditable="true"]');
+          if (escape) {
+            if (!editing && !activeCtxMenu && selectedPaths.size) {
+              e.preventDefault();
+              clearSelection();
             }
-            updateRowHighlights();
-          };
-        }
+            return;
+          }
+          if (editing && !(key === 'f' && editing === search)) return;
+          e.preventDefault();
+          if (key === 'a') selectVisible(true);
+          else { search.focus(); search.select(); }
+        };
+        document.addEventListener('keydown', fileShortcut);
+        winObj.onClose = () => {
+          clearTimeout(statTimer);
+          activeStatAbort?.abort();
+          activeListAbort?.abort();
+          document.removeEventListener('keydown', fileShortcut);
+        };
 
         const clearSelection = () => {
+          selectionAnchor = null;
           selectedPaths.clear();
           updateRowHighlights();
         };
@@ -2519,7 +2743,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               if (hasArchives) {
                 activeCtxMenu.querySelector('#ctx_multi_extract').onclick = () => {
                   hideContextMenu();
-                  selectedItems.filter(i => isArchive(i.name)).forEach(i => extractArchive(i.path, currentPath));
+                  extractArchives(selectedItems.filter(i => isArchive(i.name)), currentPath);
                 };
               }
               activeCtxMenu.querySelector('#ctx_multi_copy_paths').onclick = () => {
@@ -2635,7 +2859,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             } else {
               // File Context Menu
               const archive = isArchive(item.name);
-              const image = isImage(item.name);
+              const image = canPreview(item.name);
               const playable = isPlayable(item.name);
               showContextMenu(e.clientX, e.clientY, `
                 ${playable ? `
@@ -2647,7 +2871,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                 ${image ? `
                   <div class="file-context-item" id="ctx_preview_image" style="color:var(--sm-accent); font-weight:600;">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    <span>Preview Image</span>
+                    <span>Preview</span>
                   </div>
                 ` : ''}
                 <div class="file-context-item" id="ctx_edit">
@@ -2852,13 +3076,13 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               throw e;
             }
             if (abortCtl.signal.aborted) return;
-            if (ok !== false) closeModal();
-            else confirmBtn.disabled = false;
+            if (ok === false) confirmBtn.disabled = false;
+            else if (ok !== 'keep-open') closeModal();
           };
 
           backdrop.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') dismissModal();
-            else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+            else if (e.key === 'Enter' && !e.target.matches('button, textarea, select, [type=checkbox], [type=radio]')) {
               e.preventDefault();
               confirmBtn.click();
             }
@@ -2868,7 +3092,69 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         };
 
         // Image Preview Modal
+        const showDocumentPreview = async (item) => {
+          const base = `/api/servers/${this.serverId}/files`;
+          const query = new URLSearchParams({ path: item.path });
+          const overlay = document.createElement('div');
+          overlay.className = 'file-modal-backdrop image-viewer-backdrop';
+          overlay.style.cssText = 'position:fixed;z-index:100020;';
+          overlay.innerHTML = `<section class="file-modal-box" role="dialog" aria-modal="true"
+            aria-label="${escapeHtml(item.name)}" style="width:min(88vw,1050px);max-width:none;height:82vh;display:flex;flex-direction:column;">
+            <header class="file-modal-header" style="display:flex;gap:.7rem;align-items:center;padding:.6rem .9rem;">
+              <strong style="flex:1;overflow-wrap:anywhere;">${escapeHtml(item.name)}</strong>
+              <a class="btn btn-secondary btn-xs" href="${base}/download?${query}">Download</a>
+              <button class="btn btn-secondary btn-xs">Close</button>
+            </header>
+            <div role="status" style="padding:1rem;">Loading preview…</div>
+          </section>`;
+          document.body.appendChild(overlay);
+          const previousFocus = document.activeElement;
+          const closeButton = overlay.querySelector('button');
+          const controller = new AbortController();
+          let blobUrl;
+          const close = () => {
+            controller.abort();
+            if (blobUrl) URL.revokeObjectURL(blobUrl);
+            overlay.remove();
+            previousFocus?.focus();
+          };
+          closeButton.onclick = close;
+          closeButton.focus();
+          overlay.onclick = event => { if (event.target === overlay) close(); };
+          overlay.onkeydown = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };
+          const status = overlay.querySelector('[role="status"]');
+          try {
+            const frame = document.createElement('iframe');
+            frame.title = item.name;
+            frame.style.cssText = 'width:100%;min-height:0;flex:1;border:0;background:var(--bg-canvas);';
+            const maxBytes = 32 * 1024 * 1024;
+            if (item.size > maxBytes) throw new Error('PDF exceeds the 32 MiB preview limit. Use Download.');
+            const url = `${base}/view?${query}`;
+            const response = await fetch(url, { signal: controller.signal });
+            if (!response.ok || !/^application\/pdf\b/i.test(response.headers.get('Content-Type') || '')) {
+              await response.body?.cancel();
+              throw new Error('Could not open this PDF. Use Download to view it locally.');
+            }
+            const size = Number(response.headers.get('Content-Length'));
+            if (size > maxBytes) {
+              await response.body?.cancel();
+              throw new Error('PDF exceeds the 32 MiB preview limit. Use Download.');
+            }
+            const blob = await response.blob();
+            if (blob.size > maxBytes || !(await blob.slice(0, 5).text()).startsWith('%PDF-')) {
+              throw new Error('This file could not be previewed as a PDF.');
+            }
+            if (!overlay.isConnected) return;
+            blobUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            frame.src = blobUrl;
+            status.replaceWith(frame);
+          } catch (error) {
+            if (!controller.signal.aborted) status.textContent = error.message || 'Preview failed.';
+          }
+        };
+
         const showImagePreviewModal = (item) => {
+          if (isDocumentPreview(item.name)) return showDocumentPreview(item);
           const appContainer = bodyEl.querySelector(`#fapp_${fileWinId}`);
           const backdrop = document.createElement('div');
           backdrop.className = 'file-modal-backdrop image-viewer-backdrop';
@@ -3229,7 +3515,6 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           ];
           const state = { gitOn: false, manual: {}, quick: new Set(), skipTop: new Set(), opts: null, active: 0 };
           const optReqId = 'opt_' + Date.now();
-          let archTaskId = null;
           const sendCancel = (id) => { fetch(`/api/tasks/${id}/cancel`, { method: 'POST', keepalive: true }).catch(() => {}); };
           const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
 
@@ -3280,51 +3565,58 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               const custom = (modalEl.querySelector(`#czCustom_${fileWinId}`)?.value || '').split('\n').map(x => x.trim()).filter(Boolean);
               custom.forEach(c => exclude.push(c));
 
-              const taskId = 'zip_' + Date.now();
-              archTaskId = taskId;
-              if (window.ShellmanFX) window.ShellmanFX.files.fold(fileWinId, Array.from(selectedPaths));
-              startProgressToast(
-                taskId,
-                `Compressing into ${archiveFullName}`,
-                `Archive created!`,
-                () => { loadDir(currentPath, false); },
-                true
-              );
-
+              const confirm = modalEl.querySelector(`#mConfirm_${fileWinId}`);
+              const close = modalEl.querySelector(`#mCancel_${fileWinId}`);
+              const progress = modalEl.querySelector('.archive-modal-progress');
               try {
-                const resp = await fetch(`/api/servers/${this.serverId}/files/batch-archive`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  signal: modalSignal,
-                  body: JSON.stringify({
-                    paths: paths,
-                    dest_dir: currentPath,
-                    archive_name: archiveFullName,
-                    task_id: taskId,
-                    exclude: exclude,
-                    use_gitignore: state.gitOn
-                  })
+                await queueArchive('/batch-archive', {
+                  paths, dest_dir: currentPath, archive_name: archiveFullName,
+                  exclude, use_gitignore: state.gitOn
+                }, 'Compression', data => {
+                  if (!modalEl.isConnected) return;
+                  const terminal = ['done', 'error', 'cancelled'].includes(data.status);
+                  const bar = progress.querySelector('progress');
+                  const detail = progress.querySelector('span');
+                  const label = { queued: 'Queued', running: 'Compressing', cancelling: 'Cancelling',
+                    done: 'Archive created', error: 'Compression failed', cancelled: 'Cancelled' }[data.status];
+                  let count = '';
+                  if (data.total > 0) {
+                    const done = data.status === 'done' ? data.total : Math.min(data.transferred, data.total);
+                    bar.max = data.total;
+                    bar.value = done;
+                    count = `${formatBytes(done)} / ${formatBytes(data.total)} · ${data.status === 'done' ? 100 : Math.min(99, Math.floor(done / data.total * 100))}%`;
+                  } else {
+                    bar.removeAttribute('value');
+                    if (data.transferred > 0) count = `${formatBytes(data.transferred)} processed`;
+                  }
+                  bar.hidden = terminal && data.status !== 'done';
+                  detail.textContent = [label, count, data.error].filter(Boolean).join(' · ');
+                  if (terminal) {
+                    confirm.disabled = data.status === 'done';
+                    confirm.textContent = data.status === 'done' ? 'Compressed' : 'Retry compression';
+                    close.textContent = 'Close';
+                  }
                 });
-                const res = await resp.json();
-                if (!res.success) {
-                  if (res.error === 'Cancelled') return true;
-                  errEl.style.display = 'block';
-                  errEl.textContent = res.error || 'Compression failed';
-                  return false;
-                }
-                return true;
+                progress.hidden = false;
+                close.textContent = 'Run in background';
+                return 'keep-open';
               } catch (e) {
                 if (modalSignal.aborted) return false;
                 errEl.style.display = 'block';
-                errEl.textContent = 'Compression error: ' + e;
+                errEl.textContent = e.message;
                 return false;
               }
             },
             'Compress',
             false,
-            { onDismiss: () => { sendCancel(optReqId); if (archTaskId) sendCancel(archTaskId); } }
+            { onDismiss: () => sendCancel(optReqId) }
           );
 
+          const progress = document.createElement('div');
+          progress.className = 'archive-modal-progress';
+          progress.hidden = true;
+          progress.innerHTML = '<span>Queued</span><progress aria-label="Compression progress"></progress>';
+          backdrop.querySelector('.file-modal-footer').before(progress);
           const body = backdrop.querySelector(`#czBody_${fileWinId}`);
 
           const childIncluded = (c) => (c.rel in state.manual ? state.manual[c.rel] : !(state.gitOn && c.gitignored));
@@ -3580,32 +3872,45 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           }, 60);
         };
 
-        // Extract Archive Function (Section 8)
-        const extractArchive = async (archivePath, destDir) => {
-          const archiveName = archivePath.split('/').pop();
-          if (window.showToast) window.showToast(`Extracting "${archiveName}"...`, 'info');
+        const queueArchive = async (endpoint, options, label, onUpdate) => {
+          const resp = await fetch(`/api/servers/${this.serverId}/files${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...options, background: true })
+          });
+          const res = await resp.json();
+          if (!resp.ok || !res.success) throw new Error(res.error || `${label} could not be queued.`);
+          const destination = options.dest_dir;
+          const extracting = endpoint === '/extract';
+          const name = extracting ? options.archive_path.split('/').pop() : options.archive_name;
+          onUpdate?.({status: 'queued', total: 0, transferred: 0});
+          startProgressToast(res.task_id, `${label} · ${name}`, extracting ? 'Archive extracted' : 'Archive created', () => {
+            if (bodyEl.isConnected && currentPath === destination && !activeListAbort) loadDir(currentPath, false);
+          }, true, true, {
+            cancelUrl: `/api/servers/${this.serverId}/activity/jobs/${res.task_id}/cancel`,
+            confirmCancel: extracting,
+            onUpdate
+          });
+          return res.task_id;
+        };
+
+        const extractArchive = (archivePath, destDir) => extractArchives([{ path: archivePath }], destDir);
+        const extractArchives = async (items, folder) => {
+          let queued = 0;
           try {
-            const resp = await fetch(`/api/servers/${this.serverId}/files/extract`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ archive_path: archivePath, dest_dir: destDir || currentPath })
-            });
-            const res = await resp.json();
-            if (res.success) {
-              if (window.showToast) window.showToast(`Extracted ${archiveName}`, 'success');
-              loadDir(currentPath, false);
-            } else {
-              DesktopModal.alert({ title: 'Extraction Failed', message: res.error || 'Failed to extract archive.', type: 'danger' });
+            for (const item of items) {
+              await queueArchive('/extract', { archive_path: item.path, dest_dir: folder || currentPath }, 'Extraction');
+              ++queued;
             }
           } catch (e) {
-            DesktopModal.alert({ title: 'Extraction Error', message: String(e), type: 'danger' });
+            window.showToast?.(escapeHtml((queued ? `${queued} queued. ` : '') + e.message), 'error');
           }
         };
 
         // Multi-Item Download as Archive (Section 10)
         const downloadItemsAsArchive = async (paths, archiveName = 'download.tar.gz') => {
-          const taskId = 'dlzip_' + Date.now();
-          startProgressToast(
+          const taskId = 'dlzip_' + Array.from(crypto.getRandomValues(new Uint32Array(3)), n => n.toString(16)).join('_');
+          const fail = startProgressToast(
             taskId,
             `Creating archive ${archiveName}`,
             `Archive ready, starting download...`,
@@ -3613,7 +3918,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               const fullArchivePath = (currentPath === '/' ? '' : currentPath) + '/' + archiveName;
               downloadFile(fullArchivePath);
               loadDir(currentPath, false);
-            }
+            }, true, true
           );
 
           try {
@@ -3624,10 +3929,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             });
             const res = await resp.json();
             if (!res.success) {
-              DesktopModal.alert({ title: 'Archive Error', message: res.error || 'Failed to create archive', type: 'danger' });
+              fail(res.error || 'Failed to create archive');
             }
           } catch (e) {
-            DesktopModal.alert({ title: 'Archive Error', message: String(e), type: 'danger' });
+            fail(e.message || 'Archive request ended.');
           }
         };
 
@@ -3729,14 +4034,8 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         }
 
         // Batch Extract Button
-        batchExtractBtn.onclick = () => {
-          for (const p of selectedPaths) {
-            if (isArchive(p)) {
-              extractArchive(p, currentPath);
-              break;
-            }
-          }
-        };
+        batchExtractBtn.onclick = () => extractArchives(
+          items.filter(item => selectedPaths.has(item.path) && isArchive(item.name)), currentPath);
 
         // Create File / Folder Dialog Modals
         const showCreateItemModal = (type) => {
@@ -4167,6 +4466,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               if (activeFetchAbort) {
                 try { activeFetchAbort.abort(); } catch (_) {}
               }
+              if (activeUploadTask) window.fetch(`/api/tasks/${activeUploadTask}/cancel`, {method: 'POST', keepalive: true}).catch(() => {});
               chunkAborts.forEach(c => { try { c.abort(); } catch (_) {} });
               stopBtn.disabled = true;
               stopBtn.textContent = 'Stopping...';
@@ -4180,11 +4480,32 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             };
           }
 
-          const updateProgress = (uploadedCount, uploadedBytes) => {
-            const pct = totalSize > 0 ? Math.min(100, Math.round((uploadedBytes / totalSize) * 100)) : Math.round((uploadedCount / totalFiles) * 100);
-            if (percentEl) percentEl.textContent = `${pct}%`;
-            if (barEl) barEl.style.width = `${pct}%`;
-            if (statEl) statEl.textContent = `${uploadedCount} of ${totalFiles} files (${(uploadedBytes / 1024 / 1024).toFixed(1)} / ${(totalSize / 1024 / 1024).toFixed(1)} MB)`;
+          let activeUploadTask;
+          const xhrUpload = (url, body, signal, onProgress, onSent, contentType) => new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            const abort = () => xhr.abort();
+            const cleanup = () => signal.removeEventListener('abort', abort);
+            if (signal.aborted) return reject(new DOMException('Upload cancelled', 'AbortError'));
+            xhr.open('POST', url);
+            if (contentType) xhr.setRequestHeader('Content-Type', contentType);
+            xhr.upload.onprogress = event => {
+              if (event.lengthComputable && event.total) onProgress?.(event.loaded / event.total);
+            };
+            xhr.upload.onload = () => onSent?.();
+            xhr.onload = () => resolve({ status: xhr.status, json: async () => JSON.parse(xhr.responseText) });
+            xhr.onerror = () => reject(new Error('The upload connection failed.'));
+            xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+            xhr.onloadend = cleanup;
+            signal.addEventListener('abort', abort, { once: true });
+            xhr.send(body);
+          });
+
+          const updateProgress = (uploadedCount, uploadedBytes, phase = 'Saved to VPS', finished = false) => {
+            const pct = totalSize > 0 ? Math.floor((uploadedBytes / totalSize) * 100) : Math.floor((uploadedCount / totalFiles) * 100);
+            const shown = Math.min(finished ? 100 : 99, pct);
+            percentEl.textContent = `${shown}%`;
+            barEl.style.width = `${shown}%`;
+            statEl.textContent = `${phase} · ${uploadedCount}/${totalFiles} files saved · ${(uploadedBytes / 1048576).toFixed(1)} / ${(totalSize / 1048576).toFixed(1)} MiB`;
           };
 
           const batches = [];
@@ -4224,6 +4545,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               formData.append('overwrite', overwrite ? 'true' : 'false');
 
               let batchItemsAdded = 0;
+              let batchBytes = 0;
               for (const it of batch) {
                 try {
                   // Converting to a memory Blob detaches the file from the local filesystem,
@@ -4233,21 +4555,41 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   formData.append('files', blob, it.file.name);
                   formData.append('relative_paths', it.relativePath || it.file.name);
                   batchItemsAdded++;
+                  batchBytes += blob.size;
                 } catch (readErr) {
                   errors.push(`${it.relativePath || it.file.name}: Skipped (could not be read locally)`);
                 }
               }
 
+              if (isCancelled) break;
               if (batchItemsAdded === 0) continue;
 
               activeFetchAbort = new AbortController();
-              let resp;
+              const uploadTask = 'upload_' + Array.from(crypto.getRandomValues(new Uint32Array(3)), n => n.toString(16)).join('_');
+              activeUploadTask = uploadTask;
+              formData.set('task_id', uploadTask);
+              let polling = true;
+              let pollTimer;
+              let savedBytes = 0;
+              const pollRemote = async () => {
+                if (!polling || isCancelled) return;
+                try {
+                  const response = await window.fetch(`/api/tasks/${uploadTask}/progress?snapshot=1`, { cache: 'no-store' });
+                  const progress = await response.json();
+                  if (!polling || isCancelled) return;
+                  if (progress.status !== 'waiting') savedBytes = Math.min(batchBytes, progress.transferred);
+                  updateProgress(uploadedCount, uploadedBytes + savedBytes, 'Writing to VPS');
+                } catch (_) {}
+                if (polling) pollTimer = setTimeout(pollRemote, 500);
+              };
               try {
-                resp = await fetch(`/api/servers/${this.serverId}/files/upload`, {
-                  method: 'POST',
-                  body: formData,
-                  signal: activeFetchAbort.signal
-                });
+                const resp = await xhrUpload(`/api/servers/${this.serverId}/files/upload`, formData,
+                  activeFetchAbort.signal,
+                  fraction => updateProgress(uploadedCount, uploadedBytes + Math.floor(fraction * batchBytes), 'Sending to ShellMan'),
+                  () => {
+                    updateProgress(uploadedCount, uploadedBytes, 'Writing to VPS');
+                    pollRemote();
+                  });
 
                 let res;
                 try {
@@ -4263,14 +4605,19 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   errors.push(res.error || `Batch ${bIndex + 1} failed`);
                 } else {
                   uploadedCount += (res.uploaded_count !== undefined ? res.uploaded_count : batchItemsAdded);
-                  const batchBytes = batch.reduce((acc, it) => acc + (it.file.size || 0), 0);
-                  uploadedBytes += batchBytes;
+                  if (res.errors?.length) errors.push(...res.errors);
+                  uploadedBytes += res.uploaded_count === batchItemsAdded ? batchBytes : savedBytes;
                   updateProgress(uploadedCount, uploadedBytes);
                   if (window.ShellmanFX) window.ShellmanFX.files.pulse(fileWinId, 'up');
                 }
               } catch (batchErr) {
                 if (isCancelled || batchErr.name === 'AbortError') break;
                 errors.push(`Batch ${bIndex + 1}/${batches.length}: ${batchErr.message || batchErr}`);
+              } finally {
+                polling = false;
+                clearTimeout(pollTimer);
+                activeUploadTask = null;
+                activeFetchAbort = null;
               }
             }
 
@@ -4288,6 +4635,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               const ctl = new AbortController();
               chunkAborts.add(ctl);
               let uid = null;
+              let accepted = 0;
+              const inFlight = new Map();
+              const paintParts = () => updateProgress(uploadedCount, uploadedBytes + accepted +
+                Array.from(inFlight.values()).reduce((sum, bytes) => sum + bytes, 0), 'Uploading parts');
               try {
                 const init = await postJson(`${base}/init`, { dest_dir: destDir, path: rel, size: file.size, chunk_size: PART, overwrite }, ctl.signal);
                 if (!init.success) throw new Error(init.error || 'Could not start upload');
@@ -4295,6 +4646,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                 const total = init.chunks;
                 let next = 0;
                 let failure = null;
+                updateProgress(uploadedCount, uploadedBytes, 'Uploading parts');
                 const worker = async () => {
                   while (!failure && !isCancelled) {
                     const i = next++;
@@ -4305,27 +4657,31 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                     let lastErr = '';
                     for (let attempt = 0; attempt < 3 && !ok && !isCancelled; attempt++) {
                       try {
-                        const r = await fetch(`${base}/chunk?upload_id=${uid}&index=${i}`, {
-                          method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' }, signal: ctl.signal
-                        });
+                        const r = await xhrUpload(`${base}/chunk?upload_id=${uid}&index=${i}`, buf, ctl.signal,
+                          fraction => { inFlight.set(i, Math.floor(fraction * buf.byteLength)); paintParts(); },
+                          () => { inFlight.set(i, buf.byteLength); paintParts(); }, 'application/octet-stream');
                         const j = await r.json();
                         if (j.success) ok = true; else lastErr = j.error || `HTTP ${r.status}`;
                       } catch (e) {
                         if (e.name === 'AbortError') return;
                         lastErr = String(e);
+                      } finally {
+                        inFlight.delete(i);
                       }
                     }
                     if (!ok) { if (!isCancelled) failure = lastErr || 'Part failed'; return; }
-                    uploadedBytes += buf.byteLength;
-                    updateProgress(uploadedCount, uploadedBytes);
+                    accepted += buf.byteLength;
+                    paintParts();
                   }
                 };
                 await Promise.all(Array.from({ length: Math.min(PARALLEL, total) }, worker));
                 if (isCancelled) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
                 if (failure) throw new Error(failure);
+                updateProgress(uploadedCount, uploadedBytes + accepted, 'Finalizing on VPS');
                 const fin = await postJson(`${base}/finish`, { upload_id: uid }, ctl.signal);
                 if (!fin.success) throw new Error(fin.error || 'Could not finish upload');
                 uid = null;
+                uploadedBytes += accepted;
                 uploadedCount++;
                 updateProgress(uploadedCount, uploadedBytes);
                 if (window.ShellmanFX) window.ShellmanFX.files.pulse(fileWinId, 'up');
@@ -4344,9 +4700,11 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
             }
 
             if (stopBtn) stopBtn.style.display = 'none';
-            if (percentEl) percentEl.textContent = '100%';
-            if (barEl) barEl.style.width = '100%';
-            if (statEl) statEl.textContent = 'Upload complete!';
+            if (!errors.length && uploadedCount === totalFiles) {
+              updateProgress(uploadedCount, uploadedBytes, 'Upload complete', true);
+            } else {
+              updateProgress(uploadedCount, uploadedBytes, 'Upload finished with skipped or failed files');
+            }
             setTimeout(() => { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 2500);
             loadDir(currentPath, false);
 
@@ -4482,7 +4840,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
           }
         });
 
-        loadDir(initialDir);
+        loadDir(initialDir, false, !params.path);
       }
     });
 };

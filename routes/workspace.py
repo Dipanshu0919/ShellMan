@@ -1,3 +1,4 @@
+from services.ssh_manager import SSHReadBusy
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for
 from models import db
 from models.server import Server
@@ -5,6 +6,26 @@ from routes.auth_helpers import login_required
 from services.sftp import SFTPService
 
 workspace_bp = Blueprint('workspace', __name__)
+
+@workspace_bp.post('/api/workspace/markdown-preview')
+@login_required
+def markdown_preview():
+    from markdown_it import MarkdownIt
+    import nh3
+
+    request.max_content_length = 2 * 1024 * 1024
+    source = request.get_data(as_text=True)
+    renderer = MarkdownIt('commonmark', {'html': True}).enable(['table', 'strikethrough'])
+    markup = nh3.clean(renderer.render(source), tags=nh3.ALLOWED_TAGS | {
+        'details', 'summary', 'kbd', 'mark', 'section', 'article', 'figure', 'figcaption',
+        'sub', 'sup', 'abbr', 'time', 'aside', 'header', 'footer', 'main', 'center',
+    }, generic_attribute_prefixes=set(), attributes={
+        **nh3.ALLOWED_ATTRIBUTES, '*': {'align', 'title', 'dir', 'lang'},
+        'details': {'open'}, 'td': {'colspan', 'rowspan', 'align'},
+        'th': {'colspan', 'rowspan', 'scope', 'align'},
+    })
+    return jsonify(html=markup), 200, {'Cache-Control': 'no-store'}
+
 
 @workspace_bp.route('/workspace')
 @login_required
@@ -25,6 +46,8 @@ def set_workspace(server_id):
     # Test directory existence
     norm_path = SFTPService._normalize_path(path, server)
     ok, res = SFTPService.list_dir(server, norm_path)
+    if isinstance(res, SSHReadBusy):
+        return jsonify({'success': False, 'busy': True, 'error': str(res)}), 503, {'Retry-After': '1'}
     if not ok:
         return jsonify({'success': False, 'error': f"Directory '{path}' could not be opened: {res}"}), 400
 
@@ -42,6 +65,8 @@ def tree(server_id):
 
     norm_path = SFTPService._normalize_path(path, server)
     ok, res = SFTPService.list_dir(server, norm_path)
+    if isinstance(res, SSHReadBusy):
+        return jsonify({'success': False, 'busy': True, 'error': str(res)}), 503, {'Retry-After': '1'}
     if not ok:
         return jsonify({'success': False, 'error': res}), 400
     return jsonify({'success': True, 'data': res})

@@ -55,7 +55,7 @@ def human_schedule(schedule_expr: str) -> str:
 @login_required
 def list_cron_jobs(server_id):
     server = Server.query.get_or_404(server_id)
-    code, stdout, stderr = ssh_manager.execute(server, "crontab -l 2>/dev/null || true", timeout=10)
+    code, stdout, stderr = ssh_manager.execute_read(server, "crontab -l 2>/dev/null || true", timeout=10)
 
     jobs = []
     lines = stdout.splitlines()
