@@ -57,6 +57,9 @@ Every ShellMan feature in detail. The short version is in the [README](../README
 <a id="desktop"></a>
 
 ## 1. Multi-Window Desktop Workspace & Window Snapping
+
+<p align="center"><a href="screenshots/desktop-overview.png"><img src="screenshots/desktop-overview.png" alt="Desktop" width="100%"></a></p>
+
 - **True Desktop Experience**: Open multiple applications side-by-side. Move, resize, minimize to dock, maximize, and cascade windows smoothly.
 - **Drag-and-Drop Aero Window Snapping**: Drag any window to the left or right edge of the screen to snap to 50% viewport width, or drag to the top edge to maximize. Displays a translucent glassmorphism snap preview overlay with smooth restore on drag release.
 - **Interactive Application Dock**: Launch and switch between Overview, Terminal, File Manager, Code Workspace, Media Player, Task Manager, Nginx & Domains Manager, Services, Logs, Rsync Sync, Cron Scheduler, Git Deployments, and Settings.
@@ -70,6 +73,9 @@ Every ShellMan feature in detail. The short version is in the [README](../README
 <a id="terminal"></a>
 
 ## 2. Real Interactive SSH PTY Terminal
+
+<p align="center"><a href="screenshots/terminal-window.png"><img src="screenshots/terminal-window.png" alt="SSH terminal" width="100%"></a></p>
+
 - **True Pseudo-Terminal (PTY)**: Backed by Paramiko `invoke_shell(term='xterm-256color')` streamed over low-latency WebSockets directly to `xterm.js`.
 - **Tabs in one window**: click **+** in the tab bar to open another shell in the same window. Each tab has its own session, status dot and idle setting; Theme, Copy, Clear and Reconnect act on the active tab. Opening a terminal from the File Manager or Code Workspace ("Open terminal here") adds a tab to the open terminal window instead of a new window. **Window** opens a separate window. Closing the last tab closes the window.
 - **Command mode for restricted hosts**: some shared hosts accept SSH logins, single commands and SFTP but close the interactive shell at once, or keep it open without ever showing a prompt. ShellMan notices both (a closed shell, or a banner followed by silence for about 5 seconds that does not answer a hidden test command) and switches the tab to command mode by itself: each line you type runs as its own command, the current folder is remembered, and the arrow keys, Backspace, Ctrl+C (stops the running command), Ctrl+U and Ctrl+L work. `nano`, `vi`, `vim` and `edit` followed by a file name open that file in the Code Workspace editor instead. Other full-screen programs (top, htop) and `sudo` prompts do not work in it. Other tabs and servers are not affected, and ShellMan tries the normal shell again after five minutes.
@@ -83,6 +89,9 @@ Every ShellMan feature in detail. The short version is in the [README](../README
 <a id="file-manager"></a>
 
 ## 3. SFTP File Manager with Recursive Folder Drag-and-Drop & Custom Actions
+
+<p align="center"><a href="screenshots/file-manager-sftp.png"><img src="screenshots/file-manager-sftp.png" alt="SFTP file manager" width="100%"></a></p>
+
 
 Use **Add location** in the Favorites sidebar to save the current folder or enter another directory with an optional label. Use **×** beside a custom favorite to remove its shortcut. **Open last directory** returns to the last folder opened successfully on that server. Favorites and the last directory are stored in ShellMan’s SQLite database, separately for each account and server. After upgrading, open File Manager on each server from the browser that holds your old shortcuts. ShellMan imports those shortcuts and uses the browser’s last directory if the account has no saved directory on that server. Favorites stay in the left sidebar in narrow windows.
 
@@ -108,6 +117,8 @@ Uploads show the browser transfer first. For regular batches, the same toast the
   - **Multi Core Compress** (built in): select several folders and run it. Each folder is compressed by its own process at the same time, and the parts are joined into one `<first>__<last>.tar.gz` in the current folder. It runs in a terminal tab and logs START and FINISH per folder plus the total time. It is added once to existing installs; deleting it keeps it deleted.
 
 ### Custom actions that send to another server
+
+<p align="center"><a href="screenshots/custom-actions.png"><img src="screenshots/custom-actions.png" alt="Custom actions" width="100%"></a></p>
 A custom action can use `{{dest_host}}`, `{{dest_port}}`, `{{dest_user}}`, `{{dest_key}}`, `{{dest_dir}}` and `{{dest_name}}`. When such an action is run, ShellMan asks which connected server and which folder to send to. The first time, it makes a key on the source server (`~/.ssh/shellman_xfer`), authorises it on the destination and tests the login, so the script on the source can send straight to the destination. The destination's password and private key are never sent to the browser or put in the script. Plain SSH servers only. Both servers must reach each other over the network.
 
 The "Running" panel (cancel buttons for slow requests) sits at the bottom-left so it never covers the upload and transfer toasts at the bottom-right.
@@ -133,6 +144,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="code-workspace"></a>
 
 ## 4. Monaco Code Workspace (VS Code Engine)
+
+<p align="center"><a href="screenshots/code-workspace.png"><img src="screenshots/code-workspace.png" alt="Code workspace" width="100%"></a></p>
+
 - **Opens in the right folder**: opening a file from the File Manager sets the workspace folder to that file's folder (several files: their shared folder), not home. The integrated terminal starts in the workspace folder too. If you open a file outside the current workspace folder, the workspace moves to it.
 - **Full-Fledged Editor**: Powered by Microsoft Monaco with syntax highlighting, bracket matching, line numbers, and multi-cursor support.
 - **Local File Drag & Drop Integration**: Drag any file directly from your local desktop onto the editor viewport to immediately open it in an editable tab. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save and upload it directly to the remote server workspace. Dragging files onto the left explorer tree immediately saves them to the active folder and refreshes the directory hierarchy.
@@ -185,6 +199,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="services-logs"></a>
 
 ## 7. System Services, Journalctl Logs & Live Viewer
+
+<p align="center"><a href="screenshots/services-systemd.png"><img src="screenshots/services-systemd.png" alt="System services" width="100%"></a></p>
+
 - **Systemd Unit Control**: Inspect all service states (`active`, `running`, `failed`, `inactive`) with one-click Start, Stop, and Restart actions.
 - **Regex Syntax Highlighting**: Journal and system logs are rendered with color-coded syntax formatting: errors (`red`), warnings (`amber`), notice/info (`cyan`), debug (`gray`), IPv4/IPv6 addresses (`blue`), and HTTP status codes.
 - **Continuous Live View Streaming**: Real-time streaming toggle (`Live View: ON/OFF`) polls and streams incoming system log entries continuously into the terminal view without requiring manual refreshes or reopening the window.
@@ -195,6 +212,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="nginx"></a>
 
 ## 8. Nginx Web Server, Reverse Proxy Routing & Certbot SSL
+
+<p align="center"><a href="screenshots/nginx-manager.png"><img src="screenshots/nginx-manager.png" alt="Nginx manager" width="100%"></a></p>
+
 - **Reverse Proxy Domain Routing**: Route public domains and subdomains to internal backend services and microservices running on local ports (Node.js, Python/Flask/FastAPI, Next.js, Go, or Docker containers).
 - **Automated Let's Encrypt SSL via Certbot**: 1-click HTTPS certificate issuance and renewals via Certbot and the Certbot Nginx plugin, with automated HTTP-to-HTTPS redirect rule generation.
 - **Virtual Host Manager**: Create, enable, disable, and delete virtual host configurations (`/etc/nginx/sites-available` and `/etc/nginx/sites-enabled`) with automated symlink management.
@@ -206,6 +226,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="cloudflare"></a>
 
 ## 9. Cloudflare Domains & Authoritative DNS Management
+
+<p align="center"><a href="screenshots/cloudflare-dns.png"><img src="screenshots/cloudflare-dns.png" alt="Cloudflare DNS" width="100%"></a></p>
+
 - **Operator-Level Cloudflare Integration**: Connect your personal Cloudflare account once using a minimum-privilege scoped API token. No SaaS multi-tenant overhead or third-party credential exposure.
 - **Fernet Encrypted Secret Storage**: The Cloudflare API token is encrypted at rest using local per-installation Fernet keys (`0600` permissions) and is never transmitted in browser API responses, HTML, logs, or diagnostic outputs.
 - **Unified Domain Dashboard**: View domain zones, Cloudflare activation state (`active`, `pending`, `error`), assigned authoritative nameservers, SSL/TLS encryption mode, DNSSEC status, and associated ShellMan server node.
@@ -252,6 +275,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="two-factor"></a>
 
 ## 12. Two-Factor Authentication (2FA / TOTP)
+
+<p align="center"><a href="screenshots/admin-security.png"><img src="screenshots/admin-security.png" alt="Account security" width="100%"></a></p>
+
 - **Time-Based One-Time Passwords (TOTP)**: Protect master administrator access using standard authenticator apps (Google Authenticator, Authy, 1Password, Bitwarden).
 - **Pure Vector QR Code**: High-contrast SVG QR barcode generated dynamically without raster image dependencies.
 - **Emergency Recovery Backup Codes**: Generates 8 one-time alphanumeric backup recovery codes (`XXXX-XXXX`) during 2FA activation with a 1-click copy/download modal to prevent lockouts.
@@ -263,6 +289,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="backup"></a>
 
 ## 13. Configuration Backup & Migration (Export / Import)
+
+<p align="center"><a href="screenshots/backup-export.png"><img src="screenshots/backup-export.png" alt="Backup and export" width="100%"></a></p>
+
 - **Unified JSON Portability**: Export your complete ShellMan setup into a single portable `.json` archive.
 - **Credential Sanitization**: Server nodes are exported with passwords and private keys stripped, making backups safe to share or store.
 - **Seamless Restore**: Import restores custom automation actions, server nodes, and visual preferences (`theme`, `wallpaper`, `font-size`) across machines.
@@ -272,6 +301,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="health-alerts"></a>
 
 ## 14. Server Health Monitoring & Configurable Alerts
+
+<p align="center"><a href="screenshots/health-alerts.png"><img src="screenshots/health-alerts.png" alt="Health alerts" width="100%"></a></p>
+
 - **Configurable Resource Thresholds**: Customize exact trigger thresholds for **CPU Utilization** (e.g. 60% to 95%) and **RAM Utilization** (e.g. 60% to 95%) with custom value inputs.
 - **Sustained Duration Filter**: Set minimum duration (1 to 10 minutes) before an alert fires to eliminate false alarms from transient compilation or backup spikes.
 - **Node Outage Detection**: Automatically alerts when a host fails 3 consecutive telemetry polls (~15s) and dispatches recovery notices upon reconnection.
@@ -282,6 +314,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="file-sync"></a>
 
 ## 15. Agentless File Sync (Rsync over SSH)
+
+<p align="center"><a href="screenshots/file-sync.png"><img src="screenshots/file-sync.png" alt="File sync" width="100%"></a></p>
+
 - **Dual Sync Engine**:
   - **Mode 1: Local &harr; Remote Sync**: Transfer and synchronize folders directly between your local workstation running ShellMan and the remote server over SSH:
     - **Push (`Local &rarr; Remote Server`)**: Uploads and synchronizes local project directories to remote server destinations.
@@ -310,6 +345,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="git-deploy"></a>
 
 ## 17. Git Continuous Deployment & Webhooks
+
+<p align="center"><a href="screenshots/git-deployment.png"><img src="screenshots/git-deployment.png" alt="Git deployment" width="100%"></a></p>
+
 - **Repository Linking**: Link Git repositories to any server directory with branch tracking (`main`, `master`, `staging`) and interactive SFTP Directory Picker support.
 - **Live Git Inspection**: Inspect real-time branch status, remote origin URL, working tree clean/dirty state, and recent commit history (hash, author, relative time, message).
 - **1-Click Pull Latest**: Pull updates and automatically execute post-deployment commands (e.g. `npm install && npm run build` or `systemctl reload nginx`).
@@ -321,6 +359,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="docker"></a>
 
 ## 18. Docker & Container Manager
+
+<p align="center"><a href="screenshots/docker-containers.png"><img src="screenshots/docker-containers.png" alt="Docker manager" width="100%"></a></p>
+
 - **100% Agentless Container Discovery**: Inspects Docker engine and active/stopped containers over standard SSH via `docker ps -a --format '{{json .}}'` with 0 MB resident RAM overhead.
 - **Full Lifecycle Operations**: 1-click Start, Graceful Stop (`-t 10`), Restart, Pause, and Forced Remove (`rm -f`).
 - **Live Container Log Streaming**: Tail and stream container logs directly into an interactive modal viewer with syntax formatting, timestamps, search filter, and clipboard copy.
@@ -332,6 +373,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="databases"></a>
 
 ## 19. Database Explorer & Backups (SQLite .db Viewer, MySQL, PostgreSQL)
+
+<p align="center"><a href="screenshots/database-explorer.png"><img src="screenshots/database-explorer.png" alt="Database explorer" width="100%"></a></p>
+
 - **Remote database host**: the MySQL / MariaDB and PostgreSQL tabs have a **Host** box. Leave it blank to connect from the server through its local socket. Fill it (for example `sdb-55.hosting.stackcp.net` or `host:3306`) to connect to a database server on another machine, as shared hosting plans do. The client runs on the SSH server, so the `mysql` or `psql` client must be installed there and the host must allow the connection. A password is normally required. Download and 1-Click Backup use the same host. The host is remembered in the browser, the password never is.
 - **Download database**: the **Download** button sends the open database to your computer. SQLite sends the `.db` file as it is. MySQL / MariaDB and PostgreSQL send a compressed dump (the temporary dump on the server is removed afterwards).
 - **Backup location**: **1-Click Compressed Backup** asks for the folder on the server (Browse… uses the shared folder picker, the folder is created if missing, the last choice is remembered). Tick **Also download it to this computer** to get a copy in the browser too.
@@ -361,6 +405,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="ssh-diagnostics"></a>
 
 ## 21. SSH Connection Diagnostics Dashboard ("The Secret Weapon")
+
+<p align="center"><a href="screenshots/ssh-diagnostics.png"><img src="screenshots/ssh-diagnostics.png" alt="SSH diagnostics" width="100%"></a></p>
+
 - **Encrypted Transport Verification**: Proves raw SSH transport authenticity directly in the UI.
 - **Live Round-Trip Latency (RTT)**: High-precision ping measured in milliseconds via OpenSSH keepalive global requests without spawning shell subshells.
 - **Cryptographic Cipher Breakdown**: Active symmetric bulk cipher (e.g., `chacha20-poly1305@openssh.com`, `aes256-gcm`), Key Exchange engine (`curve25519-sha256`), and MAC digest.
@@ -384,6 +431,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="appearance"></a>
 
 ## 23. Appearance, Themes & Wallpaper
+
+<p align="center"><a href="screenshots/settings-appearance.png"><img src="screenshots/settings-appearance.png" alt="Appearance settings" width="100%"></a></p>
+
 - **Accent Colors**: Cyan, Violet, Emerald, Rose, or Amber. The accent drives active windows, dock indicators, gauges, buttons, and the node prompt.
 - **Font Scale**: A slider from 12 to 24 px with a live preview.
 - **15 Terminal Themes**: ShellMan Cyberpunk, Dracula, One Dark, Nord Frost, Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Solarized Dark and Light, Material Ocean, Cobalt2, GitHub Dark, Night Owl, Monokai Pro, and The Matrix Green. One setting applies to the SSH terminal and the Code Workspace terminal.
@@ -426,6 +476,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="audit-log"></a>
 
 ## 27. Audit Log
+
+<p align="center"><a href="screenshots/audit-log.png"><img src="screenshots/audit-log.png" alt="Audit log" width="100%"></a></p>
+
 - **What Is Recorded**: Logins (success, failure, lockout, 2FA), password and 2FA changes, server add/edit/delete, terminal sessions, file writes and deletes, git and system actions, automation runs, backup export/import and alert changes. Each entry stores time, user, IP, action, target and result.
 - **Viewer and Export**: Settings → Audit Log filters by action, user and result, and exports CSV (formula-injection safe).
 - **Filters**: Search text, user, failures only, and a From/To date range with quick buttons (Today, 7 days, 30 days, All time). CSV export uses the same filters.
@@ -494,6 +547,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 <a id="fleet"></a>
 
 ## 33. Fleet Dashboard & Metric History
+
+<p align="center"><a href="screenshots/fleet-light.png"><img src="screenshots/fleet-light.png" alt="Fleet dashboard" width="100%"></a></p>
+
 - **Fleet**: one page with a card for every server showing CPU, memory and disk bars, load, a one-hour CPU sparkline and when it was last read. Cards that need attention (offline, or any value at 75% or more) sort first. Click a card to open its graphs.
 - **History**: CPU, memory and disk graphs for the last 1 hour, 6 hours, 24 hours, 7 days or 30 days, with a hover tooltip. Gaps appear where a server was off or stopped.
 - **No extra load**: the background alert engine already reads each server once per check, so history stores one reading per server per minute from the same read. The Fleet page and graphs read stored data and never open their own SSH connections. Stopped GitHub Codespaces are skipped and never woken.
@@ -535,6 +591,9 @@ A new app next to Nginx for servers that run Apache (`apache2` on Debian and Ubu
 
 ## 37. Light and Dark Theme
 
+<p align="center"><a href="screenshots/overview-light.png"><img src="screenshots/overview-light.png" alt="Light theme" width="100%"></a></p>
+
+
 A small switch sits next to the node selector on the desktop (and top right of the sign-in pages): a flat pill with a sliding disc that flips between a moon and a sun. Changing theme grows a circle of the new theme from the switch, and the dock, desktop icons and widgets flip over in 3D. Settings, Appearance also has Dark, Light and Match device. The choice is saved in this browser (`shellman_theme`) and applied before the first paint, so there is no flash.
 
 Light mode is deliberately flat and quiet: white panels, hairline borders, no glass blur, no glow and no drop shadows. It has its own palette, accent shades, form controls (checkboxes, radios, range, date pickers, file buttons) and editor theme (Monaco switches between `vs` and `vs-dark`); terminals keep their own colors. The desktop wallpaper, its dark wash and the labels sitting on it are the same in both themes unless you assign a different wallpaper per theme ([Wallpapers](#wallpapers)). Animations are skipped when the system asks for reduced motion.
@@ -567,6 +626,9 @@ In light mode every effect is flat: no glow and no shadow. Code: `static/js/desk
 <a id="media"></a>
 
 ## 40. Media Player and image viewer
+
+<p align="center"><a href="screenshots/media-player.png"><img src="screenshots/media-player.png" alt="Media player" width="100%"></a></p>
+
 
 A dock app for audio, video and images, from a server or from your own computer.
 
@@ -613,6 +675,8 @@ Hover a running app to see a readable window picker with a thumbnail of each win
 Open **System Services → New service**, enter a filename ending in `.service`, paste a unit, and choose **Validate and create**. ShellMan runs systemd validation, writes the file under `/etc/systemd/system`, and reloads systemd. The service starts only when you use **Start**. Existing filenames are protected from replacement. Creating a unit requires root or working sudo. The **RAM** column shows systemd’s current cgroup memory reading, or a dash when unavailable.
 
 ## Jobs and configuration history
+
+<p align="center"><a href="screenshots/jobs-history.png"><img src="screenshots/jobs-history.png" alt="Jobs and config history" width="100%"></a></p>
 
 Open **Jobs & Config History** from the app launcher. Jobs shows active operations and the last 200 completed tracked jobs on the selected server. Uploads, transfers, compression, extraction, copy, move and Git deployments participate. Some commands report only their status until they finish. Progress updates stay in memory. Completed records are stored in SQLite. Use the status filter to find active, completed, failed or cancelled jobs. **Cancel job** stops queued archive jobs immediately and requests cancellation for running archives and supported copy or move jobs. **Open destination** opens the archive job’s folder after success. **Remove entry** and **Clear finished** remove history records. Files and active jobs are kept.
 

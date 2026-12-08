@@ -1,5 +1,11 @@
 # Mail (self-hosted email)
 
+<p align="center"><a href="screenshots/mail-webmail.png"><img src="screenshots/mail-webmail.png" alt="Webmail with folders, search and attachments" width="100%"></a></p>
+
+<p align="center"><a href="screenshots/mail-domains.png"><img src="screenshots/mail-domains.png" alt="Domains with DKIM, SPF, MX and DMARC records" width="100%"></a></p>
+
+<p align="center"><a href="screenshots/mail-mailboxes.png"><img src="screenshots/mail-mailboxes.png" alt="Mailboxes and aliases" width="100%"></a></p>
+
 The Mail app turns a VPS into a mail server and gives you web mail in ShellMan. Nothing depends on Resend, Brevo or any other service.
 
 ## What runs where

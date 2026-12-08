@@ -116,39 +116,61 @@ Your remote servers dedicate **100% of their compute and memory to your workload
 <td width="50%" valign="top"><a href="docs/screenshots/code-workspace.png"><img src="docs/screenshots/code-workspace.png" alt="Code workspace"></a><br><b>Code workspace</b><br><sub>Monaco editor, tree explorer and PTY terminal. <a href="docs/features.md#code-workspace">Details</a></sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/fleet-light.png"><img src="docs/screenshots/fleet-light.png" alt="Fleet and History (light mode)"></a><br><b>Fleet and History (light mode)</b><br><sub>All servers at a glance, with CPU, RAM and disk alerts. <a href="docs/features.md#fleet">Details</a></sub></td>
-<td width="50%" valign="top"><a href="docs/screenshots/overview-light.png"><img src="docs/screenshots/overview-light.png" alt="System Overview (light mode)"></a><br><b>System Overview (light mode)</b><br><sub>Flat light theme with its own wallpaper. <a href="docs/features.md#theme">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/docker-containers.png"><img src="docs/screenshots/docker-containers.png" alt="Docker manager"></a><br><b>Docker manager</b><br><sub>Containers, images, logs and one-click controls. <a href="docs/features.md#docker">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/nginx-manager.png"><img src="docs/screenshots/nginx-manager.png" alt="Nginx manager"></a><br><b>Nginx manager</b><br><sub>Virtual hosts, reverse proxy routes and Certbot SSL. <a href="docs/features.md#nginx">Details</a></sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/cloudflare-and-databases.png"><img src="docs/screenshots/cloudflare-and-databases.png" alt="Cloudflare and database explorer"></a><br><b>Cloudflare and database explorer</b><br><sub>DNS records, cache purge, and a read-only SQL console. <a href="docs/features.md#cloudflare">Details</a></sub></td>
-<td width="50%" valign="top"><a href="docs/screenshots/netstat-and-services.png"><img src="docs/screenshots/netstat-and-services.png" alt="Network sockets and services"></a><br><b>Network sockets and services</b><br><sub>Live sockets, listening ports and systemd control. <a href="docs/features.md#netstat">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/cloudflare-dns.png"><img src="docs/screenshots/cloudflare-dns.png" alt="Cloudflare DNS"></a><br><b>Cloudflare DNS</b><br><sub>DNS records and cache purge from the desktop. <a href="docs/features.md#cloudflare">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/database-explorer.png"><img src="docs/screenshots/database-explorer.png" alt="Database explorer"></a><br><b>Database explorer</b><br><sub>Browse tables, run read-only SQL, export and back up. <a href="docs/features.md#databases">Details</a></sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/settings-appearance.png"><img src="docs/screenshots/settings-appearance.png" alt="Wallpapers per theme"></a><br><b>Wallpapers per theme</b><br><sub>Presets, uploads and live wallpapers, set for dark, light or both. <a href="docs/features.md#wallpapers">Details</a></sub></td>
-<td width="50%" valign="top"><a href="docs/screenshots/git-and-sync.png"><img src="docs/screenshots/git-and-sync.png" alt="Git deployment and rsync"></a><br><b>Git deployment and rsync</b><br><sub>Webhook deploys beside agentless rsync. <a href="docs/features.md#git-deploy">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/media-player.png"><img src="docs/screenshots/media-player.png" alt="Media player"></a><br><b>Media player</b><br><sub>Stream remote video, audio and images without downloading. <a href="docs/features.md#media">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/git-deployment.png"><img src="docs/screenshots/git-deployment.png" alt="Git deployment"></a><br><b>Git deployment</b><br><sub>Webhook deploys with post-deploy hooks. <a href="docs/features.md#git-deploy">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/mail-webmail.png"><img src="docs/screenshots/mail-webmail.png" alt="Self-hosted mail"></a><br><b>Self-hosted mail</b><br><sub>Webmail on your own Postfix and Dovecot, with attachments and folders. <a href="docs/mail.md">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/jobs-history.png"><img src="docs/screenshots/jobs-history.png" alt="Jobs and config history"></a><br><b>Jobs and config history</b><br><sub>Track transfers and deploys, and restore saved config versions. <a href="docs/features.md#jobs-and-configuration-history">Details</a></sub></td>
 </tr>
 </table>
 
 <details>
 <summary><b>More screenshots</b></summary>
-<br>
 
 <table>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/file-sync.png"><img src="docs/screenshots/file-sync.png" alt="File sync"></a><br><b>File sync</b><br><sub>Agentless rsync between folders and servers. <a href="docs/features.md#file-sync">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/services-systemd.png"><img src="docs/screenshots/services-systemd.png" alt="System services"></a><br><b>System services</b><br><sub>systemd control with live status. <a href="docs/features.md#services-logs">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/system-logs.png"><img src="docs/screenshots/system-logs.png" alt="Log viewer"></a><br><b>Log viewer</b><br><sub>Live journalctl with filters. <a href="docs/features.md#services-logs">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/ssh-diagnostics.png"><img src="docs/screenshots/ssh-diagnostics.png" alt="SSH diagnostics"></a><br><b>SSH diagnostics</b><br><sub>Latency, throughput, ciphers and host key identity. <a href="docs/features.md#ssh-diagnostics">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/terminal-window.png"><img src="docs/screenshots/terminal-window.png" alt="SSH terminal"></a><br><b>SSH terminal</b><br><sub>Full PTY with xterm.js. <a href="docs/features.md#terminal">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/custom-actions.png"><img src="docs/screenshots/custom-actions.png" alt="Custom actions"></a><br><b>Custom actions</b><br><sub>Send files from one server to another with one click. <a href="docs/features.md#file-manager">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/file-compress.png"><img src="docs/screenshots/file-compress.png" alt="Compress dialog"></a><br><b>Compress dialog</b><br><sub>Choose contents, honor .gitignore, quick excludes. <a href="docs/features.md#file-manager">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/fleet-light.png"><img src="docs/screenshots/fleet-light.png" alt="Fleet and History (light mode)"></a><br><b>Fleet and History (light mode)</b><br><sub>All servers at a glance, with CPU, RAM and disk alerts. <a href="docs/features.md#fleet">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/overview-light.png"><img src="docs/screenshots/overview-light.png" alt="System Overview (light mode)"></a><br><b>System Overview (light mode)</b><br><sub>Flat light theme with its own wallpaper. <a href="docs/features.md#theme">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/settings-appearance.png"><img src="docs/screenshots/settings-appearance.png" alt="Appearance"></a><br><b>Appearance</b><br><sub>Wallpapers per theme, presets, uploads and live wallpapers. <a href="docs/features.md#wallpapers">Details</a></sub></td>
+</tr>
 <tr>
 <td width="50%" valign="top"><a href="docs/screenshots/health-alerts.png"><img src="docs/screenshots/health-alerts.png" alt="Health alerts"></a><br><b>Health alerts</b><br><sub>Rules, notification channels and desktop toasts. <a href="docs/features.md#health-alerts">Details</a></sub></td>
 <td width="50%" valign="top"><a href="docs/screenshots/audit-log.png"><img src="docs/screenshots/audit-log.png" alt="Audit log"></a><br><b>Audit log</b><br><sub>Searchable record of every change. <a href="docs/features.md#audit-log">Details</a></sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/terminal-window.png"><img src="docs/screenshots/terminal-window.png" alt="SSH terminal"></a><br><b>SSH terminal</b><br><sub>Full PTY with xterm.js. <a href="docs/features.md#terminal">Details</a></sub></td>
-<td width="50%" valign="top"><a href="docs/screenshots/database-and-processes.png"><img src="docs/screenshots/database-and-processes.png" alt="Databases and task manager"></a><br><b>Databases and task manager</b><br><sub>Query console, backups and process control. <a href="docs/features.md#databases">Details</a></sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="docs/screenshots/system-logs.png"><img src="docs/screenshots/system-logs.png" alt="Log viewer"></a><br><b>Log viewer</b><br><sub>Live journalctl with filters. <a href="docs/features.md#services-logs">Details</a></sub></td>
-<td width="50%" valign="top"><a href="docs/screenshots/file-compress.png"><img src="docs/screenshots/file-compress.png" alt="Compress dialog"></a><br><b>Compress dialog</b><br><sub>Choose contents, honor .gitignore, quick excludes. <a href="docs/features.md#file-manager">Details</a></sub></td>
-</tr>
-<tr>
 <td width="50%" valign="top"><a href="docs/screenshots/admin-security.png"><img src="docs/screenshots/admin-security.png" alt="Account security"></a><br><b>Account security</b><br><sub>Password, 2FA and signed-in devices. <a href="docs/features.md#two-factor">Details</a></sub></td>
 <td width="50%" valign="top"><a href="docs/screenshots/settings-node-management.png"><img src="docs/screenshots/settings-node-management.png" alt="Server nodes"></a><br><b>Server nodes</b><br><sub>SSH credentials, keys and Codespaces. <a href="docs/features.md#desktop">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/backup-export.png"><img src="docs/screenshots/backup-export.png" alt="Backup and export"></a><br><b>Backup and export</b><br><sub>Encrypted configuration export and restore. <a href="docs/features.md#backup">Details</a></sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/mail-domains.png"><img src="docs/screenshots/mail-domains.png" alt="Mail domains"></a><br><b>Mail domains</b><br><sub>DKIM, SPF, MX and DMARC records with one-click Cloudflare apply. <a href="docs/mail.md">Details</a></sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/mail-mailboxes.png"><img src="docs/screenshots/mail-mailboxes.png" alt="Mailboxes and aliases"></a><br><b>Mailboxes and aliases</b><br><sub>Create mailboxes, aliases and forwarders. <a href="docs/mail.md">Details</a></sub></td>
 </tr>
 </table>
 
