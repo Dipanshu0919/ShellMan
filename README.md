@@ -100,7 +100,6 @@ Your remote servers dedicate **100% of their compute and memory to your workload
   <br><sub><b>Click to watch</b> (4.5 min, 1080p): file manager, code workspace, terminal, Docker, databases, services, logs, Nginx, Cloudflare, file sync, Git deployment, fleet, customization and 2FA.</sub>
 </p>
 
-Want to record your own? Run `tools/demo-video/make-demo-video.sh`. It browses your running ShellMan and builds the video for you, see [tools/demo-video](tools/demo-video/README.md).
 
 ---
 
@@ -280,7 +279,6 @@ The complete list is in [docs/security.md](docs/security.md).
 | [Cloudflare guide](docs/cloudflare.md) | Create a scoped API token, add domains, issue Origin CA certificates. |
 | [Security](docs/security.md) | The full security architecture. |
 | [Keyboard shortcuts](docs/shortcuts.md) | Desktop, file manager, editor, media player and image viewer shortcuts. |
-| [Demo video generator](tools/demo-video/README.md) | One command that records a fresh demo video of your own ShellMan. |
 | [Why ShellMan](docs/why-shellman.md) | Standalone copy of the story and comparison (also in the README above). |
 
 **Built with** Flask, Paramiko (SSH and SFTP), xterm.js, Monaco and Python's built-in `sqlite3`.
