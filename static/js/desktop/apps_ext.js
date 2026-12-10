@@ -375,6 +375,9 @@
               <span class="badge" id="docSummaryBadge_${docWinId}" style="background:rgba(var(--wash),0.06); font-size:0.7rem;">--</span>
             </div>
             <div style="display:flex; align-items:center; gap:0.4rem;">
+              <button class="btn btn-secondary btn-xs" id="btnDocProjects_${docWinId}" style="font-size:0.72rem; padding:0.25rem 0.55rem;" title="List running Docker Compose projects">
+                Compose Projects
+              </button>
               <button class="btn btn-secondary btn-xs" id="btnDocCompose_${docWinId}" style="font-size:0.72rem; padding:0.25rem 0.55rem;">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><polyline points="16 16 12 12 8 16"></polyline><line x1="12" y1="12" x2="12" y2="21"></line><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path><polyline points="16 16 12 12 8 16"></polyline></svg>
                 Compose Up / Down
@@ -409,12 +412,13 @@
                   <th>Image</th>
                   <th style="width:110px;">Status / State</th>
                   <th>Ports</th>
+                  <th style="width:150px;">CPU / Memory</th>
                   <th style="width:140px;">Created / Uptime</th>
                   <th style="width:160px; text-align:right;">Actions</th>
                 </tr>
               </thead>
               <tbody id="docContainersTbody_${docWinId}">
-                <tr><td colspan="7" style="text-align:center; padding:3rem; color:var(--text-muted);">Loading containers...</td></tr>
+                <tr><td colspan="8" style="text-align:center; padding:3rem; color:var(--text-muted);">Loading containers...</td></tr>
               </tbody>
             </table>
           </div>
@@ -448,7 +452,7 @@
           });
 
           if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:3rem; color:var(--text-muted);">${allContainers.length === 0 ? 'No containers found on server.' : 'No matching containers.'}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:3rem; color:var(--text-muted);">${allContainers.length === 0 ? 'No containers found on server.' : 'No matching containers.'}</td></tr>`;
             return;
           }
 
@@ -474,6 +478,9 @@
                 </td>
                 <td style="vertical-align:middle;">
                   <span style="font-family:var(--font-mono); font-size:0.72rem; color:var(--sm-accent);">${escapeHtml(c.ports || '-')}</span>
+                </td>
+                <td style="vertical-align:middle; font-family:var(--font-mono); font-size:0.7rem; color:var(--text-secondary);">
+                  ${(() => { const st = statsMap[(c.name || '').replace(/^\//, '')] || statsMap[c.short_id]; return st ? `<div>${escapeHtml(st.cpu_pct)} CPU</div><div style="color:var(--text-muted);">${escapeHtml(st.mem_usage)}</div>` : (isRunning ? '<span style="color:var(--text-muted);">...</span>' : '<span style="color:var(--text-muted);">-</span>'); })()}
                 </td>
                 <td style="vertical-align:middle; font-size:0.72rem; color:var(--text-muted);">
                   ${escapeHtml(c.created)}
@@ -547,6 +554,18 @@
           });
         };
 
+        let statsMap = {};
+        const loadStats = async () => {
+          try {
+            const res = await safeFetchJson(`/api/servers/${this.serverId}/docker/stats`);
+            if (res.success) {
+              statsMap = {};
+              (res.stats || []).forEach(st => { statsMap[st.name] = st; statsMap[st.id] = st; });
+              renderTable();
+            }
+          } catch (_) {}
+        };
+
         const loadData = async () => {
           try {
             const [statusRes, listRes] = await Promise.all([
@@ -574,6 +593,7 @@
               allContainers = listRes.containers || [];
               renderTable();
             }
+            if (listRes.success && allContainers.some(c => c.state === 'running')) loadStats();
           } catch (e) {
             console.error('Error loading docker data:', e);
           }
@@ -582,6 +602,21 @@
         searchInp.oninput = renderTable;
         stateSel.onchange = renderTable;
         root.querySelector(`#btnRefreshDoc_${docWinId}`).onclick = loadData;
+
+        // Compose projects list
+        root.querySelector(`#btnDocProjects_${docWinId}`).onclick = async () => {
+          try {
+            const res = await safeFetchJson(`/api/servers/${this.serverId}/docker/compose/projects`);
+            if (!res.success) throw new Error(res.error || 'Could not list compose projects');
+            const list = res.projects || [];
+            const text = list.length
+              ? list.map(p => `${p.Name || p.name || '(unnamed)'}\n  Status: ${p.Status || p.status || '-'}\n  Config: ${p.ConfigFiles || p.config_files || '-'}`).join('\n\n')
+              : 'No running Compose projects found.';
+            DesktopModal.showOutput({ title: `Compose Projects (${list.length})`, output: text, isSuccess: true });
+          } catch (e) {
+            DesktopModal.alert({ title: 'Compose Projects Error', message: String(e.message || e), type: 'danger' });
+          }
+        };
 
         // Wire Compose Up / Down modal
         root.querySelector(`#btnDocCompose_${docWinId}`).onclick = async () => {

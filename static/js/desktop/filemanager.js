@@ -1517,6 +1517,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
                       <span>Rename</span>
                     </button>
+                    <button class="props-action-btn" id="propBtn_perms_${fileWinId}">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                      <span>Permissions</span>
+                    </button>
                     <button class="props-action-btn danger" id="propBtn_delete_${fileWinId}">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path></svg>
                       <span>Delete</span>
@@ -1557,6 +1561,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                     <button class="props-action-btn" id="propBtn_rename_${fileWinId}">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>
                       <span>Rename</span>
+                    </button>
+                    <button class="props-action-btn" id="propBtn_perms_${fileWinId}">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                      <span>Permissions</span>
                     </button>
                     <button class="props-action-btn danger" id="propBtn_delete_${fileWinId}">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path></svg>
@@ -1621,6 +1629,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               wire('propBtn_copy', () => showCopyMoveModal([item.path], 'copy'));
               wire('propBtn_move', () => showCopyMoveModal([item.path], 'move'));
               wire('propBtn_rename', () => showRenameModal(item));
+              wire('propBtn_perms', () => showPermissionsModal([item]));
               wire('propBtn_delete', () => showDeleteModal([item.path], true));
             } else {
               if (isImg) wire('propBtn_preview', () => showImagePreviewModal(item));
@@ -1631,6 +1640,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               wire('propBtn_copy', () => showCopyMoveModal([item.path], 'copy'));
               wire('propBtn_move', () => showCopyMoveModal([item.path], 'move'));
               wire('propBtn_rename', () => showRenameModal(item));
+              wire('propBtn_perms', () => showPermissionsModal([item]));
               wire('propBtn_delete', () => showDeleteModal([item.path], false));
             }
 
@@ -2703,6 +2713,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                   <span>Copy Paths</span>
                 </div>
+                <div class="file-context-item" id="ctx_multi_perms">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                  <span>Permissions...</span>
+                </div>
                 <div class="file-context-item" id="ctx_multi_properties">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
                   <span>Properties</span>
@@ -2714,6 +2728,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                 </div>
               `);
 
+              activeCtxMenu.querySelector('#ctx_multi_perms').onclick = () => { hideContextMenu(); showPermissionsModal(selectedItems); };
               activeCtxMenu.querySelector('#ctx_multi_code').onclick = () => {
                 hideContextMenu();
                 const filesOnly = selectedItems.filter(i => !i.is_dir).map(i => i.path);
@@ -2819,6 +2834,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                   <span>Copy Path</span>
                 </div>
+                <div class="file-context-item" id="ctx_perms">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                  <span>Permissions</span>
+                </div>
                 <div class="file-context-item" id="ctx_properties">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
                   <span>Properties</span>
@@ -2839,6 +2858,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
               activeCtxMenu.querySelector('#ctx_upload').onclick = () => { hideContextMenu(); fileInput.click(); };
               activeCtxMenu.querySelector('#ctx_download_archive').onclick = () => { hideContextMenu(); downloadItemsAsArchive([item.path], item.name + '.tar.gz'); };
               activeCtxMenu.querySelector('#ctx_rename').onclick = () => { hideContextMenu(); showRenameModal(item); };
+              activeCtxMenu.querySelector('#ctx_perms').onclick = () => { hideContextMenu(); showPermissionsModal(selectedPaths.has(item.path) && selectedPaths.size > 1 ? items.filter(i => selectedPaths.has(i.path)) : [item]); };
               activeCtxMenu.querySelector('#ctx_compress').onclick = () => { hideContextMenu(); showCompressModal([item.path], item.name); };
               activeCtxMenu.querySelector('#ctx_copy_path').onclick = () => {
                 hideContextMenu();
@@ -2918,6 +2938,10 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                   <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                   <span>Copy Path</span>
                 </div>
+                <div class="file-context-item" id="ctx_perms">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                  <span>Permissions</span>
+                </div>
                 <div class="file-context-item" id="ctx_properties">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
                   <span>Properties</span>
@@ -2956,6 +2980,7 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
                 };
               }
               activeCtxMenu.querySelector('#ctx_rename').onclick = () => { hideContextMenu(); showRenameModal(item); };
+              activeCtxMenu.querySelector('#ctx_perms').onclick = () => { hideContextMenu(); showPermissionsModal(selectedPaths.has(item.path) && selectedPaths.size > 1 ? items.filter(i => selectedPaths.has(i.path)) : [item]); };
               activeCtxMenu.querySelector('#ctx_compress').onclick = () => { hideContextMenu(); showCompressModal([item.path], item.name); };
               activeCtxMenu.querySelector('#ctx_copy_path').onclick = () => {
                 hideContextMenu();
@@ -3425,6 +3450,97 @@ DesktopAppsController.prototype.launchFiles = function (params = {}) {
         };
 
         // Rename Modal Dialog (Section 6)
+        // ── Permissions (chmod) modal ─────────────────────────────────────
+        const permsToOctal = (str) => {
+          const m = String(str || '').slice(-9);
+          if (m.length !== 9) return '';
+          let special = 0;
+          if ('sS'.includes(m[2])) special += 4;
+          if ('sS'.includes(m[5])) special += 2;
+          if ('tT'.includes(m[8])) special += 1;
+          let o = '';
+          for (let g = 0; g < 3; g++) {
+            o += (m[g*3] !== '-' ? 4 : 0) + (m[g*3+1] !== '-' ? 2 : 0) + ('xst'.includes(m[g*3+2]) ? 1 : 0);
+          }
+          return special ? String(special) + o : o;
+        };
+        const showPermissionsModal = (list) => {
+          const targets = (list || []).filter(Boolean);
+          if (!targets.length) return;
+          const hasDir = targets.some(t => t.is_dir);
+          const first = permsToOctal(targets[0].permissions) || (targets[0].is_dir ? '755' : '644');
+          const title = targets.length === 1 ? `Permissions: ${targets[0].name.replace(/</g, '&lt;')}` : `Permissions: ${targets.length} items`;
+          const rows = [['Owner', 'u'], ['Group', 'g'], ['Others', 'o']].map(([label, k]) => `
+            <div style="display:grid; grid-template-columns:64px repeat(3, 1fr); align-items:center; gap:.4rem; padding:.25rem 0;">
+              <span style="color:var(--text-secondary); font-size:.75rem;">${label}</span>
+              ${[['r','Read'],['w','Write'],['x','Execute']].map(([b, n]) => `<label style="display:flex; align-items:center; gap:.35rem; font-size:.75rem; cursor:pointer;"><input type="checkbox" data-k="${k}${b}"> ${n}</label>`).join('')}
+            </div>`).join('');
+          const { backdrop } = showModal(title, `
+            <div>
+              <div style="display:flex; align-items:center; gap:.6rem; margin-bottom:.6rem;">
+                <label style="color:var(--text-secondary); font-size:.75rem;">Octal mode</label>
+                <input type="text" id="permOct_${fileWinId}" class="form-control" maxlength="4" value="${first}" style="width:84px; font-family:var(--font-mono); font-size:.85rem; padding:.3rem .5rem; text-align:center;">
+                <span id="permSym_${fileWinId}" style="font-family:var(--font-mono); font-size:.78rem; color:var(--sm-accent);"></span>
+              </div>
+              ${rows}
+              <div style="display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.6rem;">
+                ${[['600','Private file'],['644','Standard file'],['664','Group write'],['700','Private dir'],['755','Standard dir'],['775','Group dir'],['777','Open']].map(([v, n]) => `<button type="button" class="btn btn-ghost btn-sm" data-preset="${v}" title="${n}" style="font-family:var(--font-mono); font-size:.72rem;">${v}</button>`).join('')}
+              </div>
+              ${hasDir ? `<label style="display:flex; align-items:center; gap:.4rem; margin-top:.7rem; font-size:.75rem; cursor:pointer;"><input type="checkbox" id="permRec_${fileWinId}"> Apply recursively to everything inside folders</label>` : ''}
+              ${targets.length > 1 ? `<div style="margin-top:.5rem; font-size:.7rem; color:var(--sm-text-4);">The same mode is applied to all ${targets.length} selected items.</div>` : ''}
+              <div id="permErr_${fileWinId}" style="display:none; color:var(--accent-rose); font-size:.72rem; margin-top:.5rem; padding:.3rem .5rem; background:rgba(244,63,94,.1); border-radius:4px;"></div>
+            </div>
+          `, async (modalEl, modalSignal) => {
+            const mode = modalEl.querySelector(`#permOct_${fileWinId}`).value.trim();
+            const errEl = modalEl.querySelector(`#permErr_${fileWinId}`);
+            if (!/^[0-7]{3,4}$/.test(mode)) {
+              errEl.style.display = 'block'; errEl.textContent = 'Enter 3 or 4 octal digits (0-7), for example 644 or 755.';
+              return false;
+            }
+            const rec = !!(modalEl.querySelector(`#permRec_${fileWinId}`) || {}).checked;
+            try {
+              const resp = await fetch(`/api/servers/${this.serverId}/files/batch-chmod`, {
+                signal: modalSignal, method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: targets.map(t => t.path), mode, recursive: rec })
+              });
+              const res = await resp.json();
+              if (res.success) {
+                if (window.showToast) window.showToast(res.message || `Permissions set to ${mode}`, 'success');
+                loadDir(currentPath, false);
+                return true;
+              }
+              errEl.style.display = 'block'; errEl.textContent = res.error || 'Failed to change permissions';
+              return false;
+            } catch (e) {
+              if (modalSignal.aborted) return false;
+              errEl.style.display = 'block'; errEl.textContent = 'Request failed: ' + e.message;
+              return false;
+            }
+          }, 'Apply');
+          const oct = backdrop.querySelector(`#permOct_${fileWinId}`);
+          const sym = backdrop.querySelector(`#permSym_${fileWinId}`);
+          const boxes = Array.from(backdrop.querySelectorAll('input[data-k]'));
+          const fromOct = () => {
+            const v = oct.value.trim().padStart(3, '0').slice(-3);
+            ['u','g','o'].forEach((k, i) => {
+              const d = parseInt(v[i], 10); if (isNaN(d)) return;
+              backdrop.querySelector(`[data-k="${k}r"]`).checked = !!(d & 4);
+              backdrop.querySelector(`[data-k="${k}w"]`).checked = !!(d & 2);
+              backdrop.querySelector(`[data-k="${k}x"]`).checked = !!(d & 1);
+            });
+            sym.textContent = ['u','g','o'].map(k => ['r','w','x'].map(b => backdrop.querySelector(`[data-k="${k}${b}"]`).checked ? b : '-').join('')).join('');
+          };
+          const fromBoxes = () => {
+            const special = oct.value.trim().length === 4 ? oct.value.trim()[0] : '';
+            const d = ['u','g','o'].map(k => (backdrop.querySelector(`[data-k="${k}r"]`).checked ? 4 : 0) + (backdrop.querySelector(`[data-k="${k}w"]`).checked ? 2 : 0) + (backdrop.querySelector(`[data-k="${k}x"]`).checked ? 1 : 0)).join('');
+            oct.value = special + d; fromOct();
+          };
+          oct.addEventListener('input', fromOct);
+          boxes.forEach(b => b.addEventListener('change', fromBoxes));
+          backdrop.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => { oct.value = b.dataset.preset; fromOct(); }));
+          fromOct();
+        };
+
         const showRenameModal = (item) => {
           const { backdrop } = showModal(
             `Rename ${item.is_dir ? 'Directory' : 'File'}`,

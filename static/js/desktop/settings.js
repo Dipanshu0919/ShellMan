@@ -403,9 +403,12 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
                 <div id="mTestStatus_${setWinId}" style="display:none; padding:0.45rem 0.75rem; border-radius:4px; font-size:0.75rem;"></div>
               </div>
               <div class="file-modal-footer" style="display:flex; justify-content:space-between; align-items:center; padding:0.75rem 1.1rem; border-top:1px solid rgba(var(--wash),0.08); flex:0 0 auto;">
-                <button type="button" class="btn btn-secondary btn-sm" id="mTestBtn_${setWinId}">
-                  Test Connection
-                </button>
+                <div style="display:flex; gap:0.4rem;">
+                  <button type="button" class="btn btn-secondary btn-sm" id="mTestBtn_${setWinId}">
+                    Test Connection
+                  </button>
+                  ${isEdit ? `<button type="button" class="btn btn-ghost btn-sm" id="mForgetKeyBtn_${setWinId}" title="Forget the pinned SSH host key. Use this after the server was reinstalled. The next connection pins the new key.">Reset host key</button>` : ''}
+                </div>
                 <div style="display:flex; gap:0.4rem;">
                   <button type="button" class="btn btn-ghost btn-sm" id="mCancelBtn_${setWinId}">Cancel</button>
                   <button type="button" class="btn btn-primary btn-sm" id="mSaveBtn_${setWinId}">
@@ -685,6 +688,39 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
               testBtn.textContent = 'Test Connection';
             }
           };
+
+          // Reset (forget) the pinned SSH host key, e.g. after the server was reinstalled
+          const forgetBtn = modalBackdrop.querySelector(`#mForgetKeyBtn_${setWinId}`);
+          if (forgetBtn) {
+            forgetBtn.onclick = async () => {
+              const ok = await DesktopModal.confirm({
+                title: 'Reset SSH Host Key',
+                message: `Forget the pinned host key for ${serverToEdit.host}:${serverToEdit.port}? The next connection will pin whatever key the server presents. Only do this if you reinstalled the server or know the key changed.`,
+                confirmText: 'Reset Key',
+                confirmClass: 'btn-danger'
+              });
+              if (!ok) return;
+              forgetBtn.disabled = true;
+              statusBox.style.display = 'block';
+              try {
+                const resp = await fetch(`/api/servers/${serverToEdit.id}/forget-host-key`, { method: 'POST' });
+                const res = await resp.json();
+                if (res.success) {
+                  statusBox.style.background = 'rgba(16,185,129,0.12)';
+                  statusBox.style.color = 'var(--c-ok)';
+                  statusBox.textContent = res.removed ? 'Pinned host key removed. The next connection pins the new key.' : 'No pinned host key was stored for this server.';
+                } else {
+                  statusBox.style.background = 'rgba(239,68,68,0.12)';
+                  statusBox.style.color = 'var(--c-bad)';
+                  statusBox.textContent = res.error || 'Could not reset the host key.';
+                }
+              } catch (e) {
+                statusBox.style.background = 'rgba(239,68,68,0.12)';
+                statusBox.style.color = 'var(--c-bad)';
+                statusBox.textContent = `Error: ${e}`;
+              } finally { forgetBtn.disabled = false; }
+            };
+          }
 
           // Save button
           const saveBtn = modalBackdrop.querySelector(`#mSaveBtn_${setWinId}`);

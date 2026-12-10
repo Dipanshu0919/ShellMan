@@ -406,6 +406,10 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                     <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:3px;"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     Purge Cache
                   </button>
+                  <button class="btn btn-secondary btn-xs" id="btnExportBind_${domWinId}" title="Download all DNS records as a BIND zone file" style="font-size:0.72rem; height:26px;">
+                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:3px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                    Export BIND
+                  </button>
                   <button class="btn btn-secondary btn-xs" id="btnSyncSingle_${domWinId}" style="font-size:0.72rem; height:26px;">
                     <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:3px;"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
                     Refresh Zone
@@ -449,6 +453,17 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
               if (window.showToast) window.showToast(String(e), 'danger');
             }
           };
+
+          const exportBindBtn = detailRoot.querySelector(`#btnExportBind_${domWinId}`);
+          if (exportBindBtn) {
+            exportBindBtn.onclick = () => {
+              const a = document.createElement('a');
+              a.href = `/api/domains/${encodeURIComponent(domain.zone_id)}/export-bind`;
+              a.download = `${domain.name}_bind_zone.txt`;
+              document.body.appendChild(a); a.click(); a.remove();
+              if (window.showToast) window.showToast('Downloading BIND zone file...', 'info');
+            };
+          }
 
           const qPurgeBtn = detailRoot.querySelector(`#btnQuickPurge_${domWinId}`);
           if (qPurgeBtn) {
