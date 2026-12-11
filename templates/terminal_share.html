@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <script>(function(){try{var t=localStorage.getItem('shellman_theme')||'dark';if(t==='system')t=(window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Live terminal (view only) - ShellMan</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/favicon.svg') }}">
+  <link rel="stylesheet" href="{{ static_v('css/style.css') }}">
+  <link rel="stylesheet" href="{{ static_v('css/light.css') }}">
+  <link rel="stylesheet" href="{{ static_v('vendor/xterm/xterm.css') }}">
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: var(--bg-canvas); color: var(--text-primary); }
+    .ts-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem;
+      padding: .55rem 1rem; background: var(--bg-system); border-bottom: 1px solid var(--sm-line-strong); flex: 0 0 auto; }
+    .ts-left, .ts-right { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; min-width: 0; }
+    .ts-title { font-weight: 700; font-size: .85rem; }
+    .ts-meta { font-size: .72rem; color: var(--text-muted); font-family: var(--font-mono); }
+    .ts-pill { font-size: .66rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
+      background: rgba(var(--wash), .08); color: var(--text-secondary); }
+    .ts-stage { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: flex-start; padding: 1rem; background: #05080d; }
+    #term { display: inline-block; }
+    .ts-end { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; background: rgba(5, 8, 13, .72); z-index: 5; padding: 1rem; }
+    .ts-end.show { display: flex; }
+    .ts-card { max-width: 420px; text-align: center; background: var(--bg-system); border: 1px solid var(--sm-line-strong); border-radius: var(--radius-md, 10px); padding: 1.5rem; }
+    .ts-card h2 { margin: 0 0 .5rem; font-size: 1rem; }
+    .ts-card p { margin: 0; color: var(--text-secondary); font-size: .82rem; }
+  </style>
+</head>
+<body>
+  <div class="ts-bar">
+    <div class="ts-left">
+      <span class="status-dot disconnected" id="dot"></span>
+      <span class="ts-title" id="title">Live terminal</span>
+      <span class="ts-pill">View only</span>
+    </div>
+    <div class="ts-right">
+      <span class="ts-meta" id="status">Connecting...</span>
+      <span class="ts-meta" id="left"></span>
+    </div>
+  </div>
+  <div class="ts-stage"><div id="term"></div></div>
+  <div class="ts-end {{ '' if live else 'show' }}" id="end">
+    <div class="ts-card">
+      <h2 id="endTitle">{{ 'Session ended' if live else 'Link not available' }}</h2>
+      <p id="endText">{{ 'This shared terminal is no longer available.' if live else 'This link has expired or was stopped by its owner. Ask them for a new link.' }}</p>
+    </div>
+  </div>
+  <script src="{{ static_v('vendor/xterm/xterm.js') }}"></script>
+  <script>
+  (function () {
+    var TOKEN = {{ token|tojson }};
+    if (!TOKEN) return;
+    var dot = document.getElementById('dot'), statusEl = document.getElementById('status'), leftEl = document.getElementById('left');
+    var term = new Terminal({ disableStdin: true, cursorBlink: false, cursorStyle: 'underline', scrollback: 5000, fontSize: 14,
+      fontFamily: 'JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      theme: { background: '#05080d', foreground: '#d5dde8', cursor: '#38bdf8' } });
+    term.open(document.getElementById('term'));
+    var expires = 0, done = false;
+
+    function tick() {
+      if (!expires) return;
+      var s = Math.max(0, expires - Math.floor(Date.now() / 1000));
+      leftEl.textContent = s >= 3600 ? 'ends in ' + Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'
+        : 'ends in ' + Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+    }
+    setInterval(tick, 1000);
+
+    function finish(reason) {
+      if (done) return; done = true;
+      dot.className = 'status-dot disconnected';
+      statusEl.textContent = 'Ended'; leftEl.textContent = ''; expires = 0;
+      document.getElementById('endText').textContent = reason || 'This shared terminal is no longer available.';
+      document.getElementById('end').classList.add('show');
+    }
+
+    // The connection can drop (idle tunnel, Wi-Fi change, sleeping laptop). That is not the end of the share:
+    // reconnect and replay. Only a message from the server ("ended") or the local expiry time ends the page.
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var sock = null, tries = 0, retryTimer = null;
+
+    function connect() {
+      if (done) return;
+      sock = new WebSocket(proto + '//' + location.host + '/ws/share/' + encodeURIComponent(TOKEN));
+      sock.onopen = function () { tries = 0; statusEl.textContent = 'Connected'; dot.className = 'status-dot connected'; };
+      sock.onmessage = function (ev) {
+        var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m.type === 'hello') {
+          term.reset();                                   // the server replays the history after every hello
+          term.resize(m.cols || 80, m.rows || 24);
+          document.getElementById('title').textContent = 'Live terminal: ' + (m.label || '');
+          expires = m.expires_at || 0; tick();
+        } else if (m.type === 'data') term.write(m.data);
+        else if (m.type === 'resize') term.resize(m.cols || 80, m.rows || 24);
+        else if (m.type === 'ended') finish(m.reason);
+      };
+      sock.onclose = function () {
+        if (done) return;
+        if (expires && Math.floor(Date.now() / 1000) >= expires) { finish('The share link expired.'); return; }
+        dot.className = 'status-dot disconnected';
+        statusEl.textContent = 'Reconnecting...';
+        tries += 1;
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(connect, Math.min(10000, 1000 * Math.pow(2, Math.min(tries, 4))));
+      };
+    }
+    window.addEventListener('online', function () { if (!done && sock && sock.readyState > 1) { clearTimeout(retryTimer); connect(); } });
+    document.addEventListener('visibilitychange', function () { if (!done && !document.hidden && sock && sock.readyState > 1) { clearTimeout(retryTimer); connect(); } });
+    connect();
+  })();
+  </script>
+</body>
+</html>

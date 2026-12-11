@@ -135,10 +135,34 @@
     pill.id = 'wsPill'; pill.className = 'ws-pill';
     pill.setAttribute('role', 'tablist');
     host.appendChild(pill);
+    placePill();
+    window.addEventListener('resize', placePill);
+    const dock = document.getElementById('desktopDock'), wrap = document.getElementById('dockWrapper');
+    try { if (dock && window.ResizeObserver) new ResizeObserver(placePill).observe(dock); } catch (_) {}
+    try { if (wrap) new MutationObserver(placePill).observe(wrap, { attributes: true, attributeFilter: ['class'] }); } catch (_) {}
+    setInterval(placePill, 2000);
     pill.addEventListener('click', (e) => {
       const b = e.target.closest('[data-ws]'); if (b) go(parseInt(b.dataset.ws, 10));
     });
     renderPill();
+  }
+
+  // The number pill sits beside the dock (right of it), so it never covers a window's title bar.
+  // When there is no room beside the dock it moves just above its right end; with the dock hidden it goes to the bottom right.
+  function placePill() {
+    if (!pill) return;
+    const dock = document.getElementById('desktopDock'), wrap = document.getElementById('dockWrapper');
+    const pw = pill.offsetWidth + 120, ph = pill.offsetHeight || 32;      // room for the flash label
+    const r = dock ? dock.getBoundingClientRect() : null;
+    let x, y;
+    if (!r || !r.width || (wrap && wrap.classList.contains('dock-hidden'))) {
+      x = Math.max(8, window.innerWidth - pill.offsetWidth - 12); y = window.innerHeight - ph - 14;
+    } else if (window.innerWidth - r.right >= pw + 14) {
+      x = r.right + 12; y = r.top + (r.height - ph) / 2;
+    } else {
+      x = Math.max(8, window.innerWidth - pill.offsetWidth - 12); y = r.top - ph - 8;
+    }
+    pill.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
   }
 
   function renderPill() {
@@ -151,6 +175,7 @@
     h += '<em class="ws-label" id="wsLabel"></em>';
     pill.innerHTML = h;
     label = pill.querySelector('#wsLabel');
+    placePill();
   }
 
   function flash() {
@@ -234,7 +259,7 @@
   st.textContent =
     '.desktop-window.ws-hidden{visibility:hidden!important;pointer-events:none!important}' +
     '.desktop-window.ws-moving{backface-visibility:hidden;pointer-events:none!important;will-change:transform,opacity}' +
-    '.ws-pill{position:absolute;left:0;right:0;margin:0 auto;width:fit-content;top:10px;z-index:40;display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(var(--inset-rgb,15,23,42),.72);border:1px solid rgba(var(--wash,255,255,255),.12);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);opacity:.45;transition:opacity .2s}' +
+    '.ws-pill{position:fixed;left:0;top:0;width:fit-content;z-index:8990;display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(var(--inset-rgb,15,23,42),.72);border:1px solid rgba(var(--wash,255,255,255),.12);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);opacity:.45;transition:opacity .2s}' +
     '.ws-pill:hover,.ws-pill.show{opacity:1}' +
     '.ws-dot{position:relative;width:24px;height:24px;border-radius:50%;border:0;padding:0;background:transparent;color:var(--text-muted);font:600 .68rem var(--font-mono,monospace);cursor:pointer;transition:background .15s,color .15s}' +
     '.ws-dot:hover{background:rgba(var(--wash,255,255,255),.12);color:var(--text-primary)}' +
@@ -242,7 +267,7 @@
     '.ws-dot.has:not(.on)::after{content:"";position:absolute;left:50%;bottom:2px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--sm-accent,#38bdf8)}' +
     '.ws-label{font-style:normal;font-size:.7rem;color:var(--text-primary);max-width:0;overflow:hidden;white-space:nowrap;transition:max-width .25s,padding .25s}' +
     '.ws-pill.show .ws-label{max-width:120px;padding:0 10px 0 6px}' +
-    '.ws-pill.bump{animation:wsBump .28s}@keyframes wsBump{0%,100%{transform:none}30%{transform:translateX(-4px)}65%{transform:translateX(4px)}}' +
+    '.ws-pill.bump{animation:wsBump .28s}@keyframes wsBump{0%,100%{opacity:1}50%{opacity:.6}}' +
     '.ws-menu{position:fixed;z-index:100000;min-width:190px;padding:5px;border-radius:10px;background:rgba(var(--panel-rgb,15,23,42),.97);border:1px solid rgba(var(--wash,255,255,255),.14);box-shadow:0 12px 32px rgba(0,0,0,.45)}' +
     '.ws-menu-h{padding:5px 9px 6px;font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted)}' +
     '.ws-menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:6px;background:transparent;color:var(--text-primary);font-size:.78rem;text-align:left;cursor:pointer}' +

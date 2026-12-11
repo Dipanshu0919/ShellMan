@@ -43,6 +43,8 @@ from models.audit import AuditLog
 from models.alert import AlertRule, AlertEvent, AlertChannel
 from models.timelimit import TimeLimit, ServerUsage
 from models.github_token import GithubToken
+from models.tunnel_setting import TunnelSetting
+from models.project_workspace import ProjectWorkspace
 from models.metric_sample import MetricSample, AppSetting
 
 # Initialize Flask-Sock
@@ -73,6 +75,7 @@ def create_app(config_class=Config):
     from routes.dashboard import dashboard_bp
     from routes.servers import servers_bp
     from routes.terminal import terminal_bp, register_terminal_sock
+    from routes.projects import projects_bp
     from routes.files import files_bp
     from routes.services import services_bp
     from routes.processes import processes_bp
@@ -105,6 +108,7 @@ def create_app(config_class=Config):
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(servers_bp)
     app.register_blueprint(terminal_bp)
+    app.register_blueprint(projects_bp)
     app.register_blueprint(workspace_bp)
     app.register_blueprint(files_bp)
     app.register_blueprint(services_bp)
@@ -178,6 +182,8 @@ def create_app(config_class=Config):
                 db.add_column_if_missing('servers', 'kind', "VARCHAR(20) DEFAULT 'ssh'")
                 db.add_column_if_missing('servers', 'codespace_name', 'VARCHAR(120)')
                 db.add_column_if_missing('servers', 'gh_token_enc', 'TEXT')
+            if db.columns_of('project_workspaces'):
+                db.add_column_if_missing('project_workspaces', 'items', 'TEXT')
             if db.columns_of('users'):
                 db.add_column_if_missing('users', 'role', "VARCHAR(20) DEFAULT 'admin' NOT NULL")
                 db.add_column_if_missing('users', 'totp_secret', 'VARCHAR(64)')

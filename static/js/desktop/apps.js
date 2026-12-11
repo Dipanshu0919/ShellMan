@@ -298,6 +298,8 @@ class DesktopAppsController {
       case 'processes':
         return this.launchProcesses(params);
       case 'jobs': return this.launchJobs(params);
+      case 'projects':
+      case 'workspaces': return this.launchProjects(params);
       case 'services':
         return this.launchServices(params);
       case 'logs':
@@ -351,7 +353,7 @@ class DesktopAppsController {
   // =========================================================================
   // REUSABLE SFTP & LOCAL DIRECTORY PICKER DIALOG
   // =========================================================================
-  showDirectoryPicker({ serverId, initialPath, title, isLocal = false, selectFiles = false, fileExtensions = null, onSelect }) {
+  showDirectoryPicker({ serverId, initialPath, title, isLocal = false, selectFiles = false, fileExtensions = null, places = null, onSelect }) {
     const sId = serverId || this.serverId;
     let currentPath = initialPath || (isLocal ? '~/' : '/');
     let selectedPath = currentPath;
@@ -360,7 +362,7 @@ class DesktopAppsController {
       ? (isLocal ? 'Select Local Machine File' : 'Select Server File')
       : (isLocal ? 'Select Local Machine Directory' : 'Select Server Directory');
     const dialogTitle = title || defaultTitle;
-    const defaultPlaces = isLocal 
+    const defaultPlaces = (places && places.length) ? places : isLocal 
       ? ['~/', '~/Projects', '~/Documents', '~/Downloads', '~/Desktop', '/tmp', '/']
       : ['/', '/home', '/var', '/var/www', '/etc', '/opt', '/tmp'];
 

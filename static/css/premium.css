@@ -2232,3 +2232,16 @@ select.sm-sel-open { border-color: var(--sm-accent-line, var(--sm-accent)); }
   .files-places-sidebar .places-item { overflow-wrap: anywhere; }
   .files-viewport { min-width: 0; overflow-x: auto; }
 }
+
+/* Project Workspaces: windows opened from a workspace carry its colour (Production, Staging, ...) */
+.desktop-window.ws-tinted { border-color: color-mix(in srgb, var(--ws-color) 55%, var(--sm-line-strong)); }
+.desktop-window.ws-tinted .window-titlebar {
+  box-shadow: inset 0 3px 0 var(--ws-color);
+  background-image: linear-gradient(color-mix(in srgb, var(--ws-color) 12%, transparent), color-mix(in srgb, var(--ws-color) 12%, transparent));
+}
+.ws-chip {
+  flex: 0 1 auto; min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .64rem; font-weight: 700; letter-spacing: .03em; line-height: 1;
+  padding: 3px 8px; border-radius: 999px;
+  color: var(--ws-color); border: 1px solid var(--ws-color);
+}

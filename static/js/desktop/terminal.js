@@ -57,6 +57,10 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
                   <option value="60">Disconnect after 1 hour</option>
                 </select>
               </div>
+              <button class="btn btn-ghost btn-sm" id="share_${termWinId}" title="Share this terminal as a temporary view-only link">
+                <svg style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"></line><line x1="15.4" y1="6.5" x2="8.6" y2="10.5"></line></svg>
+                <span id="shareLbl_${termWinId}">Share</span>
+              </button>
               <button class="btn btn-ghost btn-sm" id="newWin_${termWinId}" title="Open a separate terminal window">
                 <svg style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                 Window
@@ -232,6 +236,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
           };
 
           sess.connect = () => {
+            sess.sessionId = null;
             setStatus('Connecting...', '');
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             let url = `${protocol}//${window.location.host}/ws/terminal/${serverId}?cols=${term.cols || 80}&rows=${term.rows || 24}`;
@@ -262,6 +267,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
               try {
                 const msg = JSON.parse(evt.data);
                 if (msg.type === 'data') term.write(msg.data);
+                else if (msg.type === 'session') sess.sessionId = msg.id;
                 else if (msg.type === 'open_file') DesktopApps.launch('code', { path: msg.path });
                 else if (msg.type === 'closed') {
                   term.write(msg.data || '\r\n[Session Disconnected]\r\n');
@@ -451,6 +457,16 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
           if (!active) return;
           active.idleMin = parseInt(idleSelect.value, 10) || 0;
           active.armIdle();
+        };
+        const shareBtn = bodyEl.querySelector(`#share_${termWinId}`);
+        const shareLbl = bodyEl.querySelector(`#shareLbl_${termWinId}`);
+        if (shareBtn) shareBtn.onclick = () => {
+          if (!window.TerminalShare) return;
+          const target = active;
+          TerminalShare.open(target, (n) => {
+            if (shareLbl) shareLbl.textContent = n ? `Sharing (${n})` : 'Share';
+            shareBtn.style.color = n ? 'var(--sm-accent)' : '';
+          });
         };
         const newWinBtn = bodyEl.querySelector(`#newWin_${termWinId}`);
         if (newWinBtn) newWinBtn.onclick = () => DesktopApps.launch('terminal', { separateWindow: true });

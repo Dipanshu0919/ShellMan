@@ -4,6 +4,11 @@
  */
 
 window.SHELLMAN_APPS = [
+  { id: 'projects', title: 'Project Workspaces', shortTitle: 'Workspaces', category: 'core',
+    desc: 'Save a site or app once and open its folder, terminal and logs side by side with one click.',
+    gradient: 'linear-gradient(145deg,#3b4f9a,#26356f)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>',
+    defaultDock: false, defaultDesktop: true },
   { id: 'jobs', title: 'Jobs & Config History', shortTitle: 'Jobs', category: 'system',
     desc: 'Track operations, review config changes and restore revisions.',
     gradient: 'linear-gradient(145deg,#24525a,#153d4c)',

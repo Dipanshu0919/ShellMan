@@ -14,6 +14,8 @@ from models.user import User
 _GET_OK = [re.compile(p) for p in (
     r'^/$',
     r'^/static/',
+    r'^/share/terminal/[A-Za-z0-9_-]+$',
+    r'^/ws/share/[A-Za-z0-9_-]+$',
     r'^/wallpapers/[a-f0-9]{20}\.[a-z0-9]+$',
     r'^/(favicon\.ico|manifest\.json|manifest\.webmanifest|sw\.js)$',
     r'^/api/servers/list$',

@@ -124,6 +124,14 @@ sensitive_throttle = LoginThrottle(free_attempts=5, base_lock=60, max_lock=900) 
 
 def init_security(app):
     @app.before_request
+    def _tunnel_only_share_pages():
+        # Through the public tunnel only the terminal share pages exist: everything else is hidden.
+        from services import tunnel
+        if tunnel.blocked_for_tunnel(request.host, request.path, request.headers):
+            abort(404)
+        return None
+
+    @app.before_request
     def _block_cross_site_writes():
         if request.method in SAFE_METHODS:
             return None

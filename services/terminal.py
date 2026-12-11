@@ -5,6 +5,8 @@ import time
 from services.ssh_manager import ssh_manager
 from services.recorder import LineRecorder
 from services.audit import audit, get_config as audit_config
+from services import terminal_share
+import secrets
 
 logger = logging.getLogger('shellman.terminal')
 
@@ -18,7 +20,7 @@ class TerminalSession:
     Handles duplex communication, terminal resizing, and thread lifecycle.
     """
 
-    def __init__(self, ws, server, cols=80, rows=24, term='xterm-256color', cwd=None, username=''):
+    def __init__(self, ws, server, cols=80, rows=24, term='xterm-256color', cwd=None, username='', user_id=None):
         self.ws = ws
         self.server = server
         try:
@@ -34,6 +36,8 @@ class TerminalSession:
         self.term = term
         self.cwd = cwd
         self.username = username or ''
+        self.user_id = user_id
+        self.session_id = secrets.token_urlsafe(12)
         self.recorder = None
         self._closed_logged = False
         try:
@@ -60,10 +64,19 @@ class TerminalSession:
     def _send(self, payload):
         with self._send_lock:
             self.ws.send(payload)
+        if terminal_share.sharing(self.session_id):
+            try:
+                msg = json.loads(payload)
+                if msg.get('type') == 'data':
+                    terminal_share.feed(self.session_id, msg.get('data', ''))
+            except Exception:
+                pass
 
     def start(self):
         try:
             self.started = time.time()
+            terminal_share.register(self.session_id, self.user_id, f'{self.server.name}', self.cols, self.rows)
+            self._send(json.dumps({'type': 'session', 'id': self.session_id}))
             if time.time() - _NO_SHELL.get(self.server.id, 0) < _NO_SHELL_TTL:
                 self.client = ssh_manager._create_client(self.server)
                 self._start_command_mode(announce=False)
@@ -272,6 +285,7 @@ class TerminalSession:
                         self.channel.resize_pty(width=cols, height=rows)
                         self.cols = cols
                         self.rows = rows
+                        terminal_share.resized(self.session_id, cols, rows)
                     except Exception as err:
                         logger.debug(f"Failed to resize PTY: {err}")
 
@@ -287,6 +301,7 @@ class TerminalSession:
 
     def close(self):
         self.alive = False
+        terminal_share.unregister(self.session_id)
         if self.cmd is not None:
             self.cmd.close()
         if self.recorder and not self._closed_logged:
