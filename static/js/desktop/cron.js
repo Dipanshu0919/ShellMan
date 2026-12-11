@@ -75,13 +75,13 @@ DesktopAppsController.prototype.launchCron = function (params = {}) {
 
                 <div>
                   <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.35rem;">Cron Schedule Expression</label>
-                  <input type="text" id="cronExprInp_${cronWinId}" value="0 0 * * *" class="form-control" style="width:100%; font-family:monospace; font-size:0.9rem; padding:0.4rem 0.6rem;" placeholder="* * * * *">
+                  <input type="text" id="cronExprInp_${cronWinId}" value="0 0 * * *" class="form-control" style="width:100%; font-family:var(--font-mono); font-size:0.9rem; padding:0.4rem 0.6rem;" placeholder="* * * * *">
                   <div id="cronHumanDesc_${cronWinId}" style="font-size:0.72rem; color:var(--sm-accent); margin-top:0.3rem;">Daily at midnight (00:00)</div>
                 </div>
 
                 <div>
                   <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.35rem;">Command to Execute</label>
-                  <textarea id="cronCmdInp_${cronWinId}" rows="3" class="form-control" style="width:100%; font-family:monospace; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/usr/bin/python3 /opt/scripts/backup.py >> /var/log/backup.log 2>&1"></textarea>
+                  <textarea id="cronCmdInp_${cronWinId}" rows="3" class="form-control" style="width:100%; font-family:var(--font-mono); font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/usr/bin/python3 /opt/scripts/backup.py >> /var/log/backup.log 2>&1"></textarea>
                   <div style="font-size:0.7rem; color:var(--text-muted); margin-top:0.25rem;">Always use absolute paths to system binaries and redirect logs when needed.</div>
                 </div>
 
@@ -161,13 +161,13 @@ DesktopAppsController.prototype.launchCron = function (params = {}) {
                 <div style="background:var(--bg-surface); border:1px solid var(--border-color); border-radius:8px; padding:0.75rem 1rem; display:flex; align-items:center; justify-content:space-between; gap:1rem; opacity:${j.is_enabled ? '1' : '0.6'};">
                   <div style="flex:1; min-width:0;">
                     <div style="display:flex; align-items:center; gap:0.6rem; margin-bottom:0.35rem; flex-wrap:wrap;">
-                      <code style="font-size:0.8rem; background:rgba(var(--shade),0.3); border:1px solid var(--border-subtle); padding:0.15rem 0.5rem; border-radius:4px; color:var(--sm-accent); font-family:monospace; font-weight:700;">${j.schedule}</code>
+                      <code style="font-size:0.8rem; background:rgba(var(--shade),0.3); border:1px solid var(--border-subtle); padding:0.15rem 0.5rem; border-radius:4px; color:var(--sm-accent); font-family:var(--font-mono); font-weight:700;">${j.schedule}</code>
                       <span style="font-size:0.75rem; font-weight:600; color:var(--text-secondary);">${j.human}</span>
                       <span style="font-size:0.65rem; padding:0.1rem 0.4rem; border-radius:3px; font-weight:700; ${j.is_enabled ? 'background:rgba(16,185,129,0.15); color:var(--c-ok); border:1px solid rgba(16,185,129,0.3);' : 'background:rgba(148,163,184,0.15); color:var(--text-muted); border:1px solid rgba(148,163,184,0.3);'}">
                         ${j.is_enabled ? 'ACTIVE' : 'DISABLED'}
                       </span>
                     </div>
-                    <div style="font-family:monospace; font-size:0.78rem; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${j.command}">
+                    <div style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${j.command}">
                       ${j.command}
                     </div>
                   </div>

@@ -11,8 +11,8 @@ from models.orm import DateTime
 
 logger = logging.getLogger('shellman.audit')
 
-DEFAULTS = {'retention_days': 180, 'max_rows': 20000, 'record_terminal': 1}
-LIMITS = {'retention_days': (0, 3650), 'max_rows': (0, 5000000), 'record_terminal': (0, 1)}  # 0 means "no limit" (record_terminal: 1 = on)
+DEFAULTS = {'retention_days': 180, 'max_rows': 20000, 'record_terminal': 1, 'record_output': 0, 'output_days': 30}
+LIMITS = {'retention_days': (0, 3650), 'max_rows': (0, 5000000), 'record_terminal': (0, 1), 'record_output': (0, 1), 'output_days': (0, 3650)}  # 0 means "no limit" (record_terminal: 1 = on)
 PRUNE_EVERY_SECONDS = 3600
 _DT = DateTime()
 _counter = 0
@@ -108,6 +108,11 @@ def _prune():
         if cfg['retention_days'] > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=cfg['retention_days'])
             removed += db.isolated('DELETE FROM audit_log WHERE ts < ?', (_DT.to_db(cutoff),)).rowcount or 0
+        try:
+            from services import termlog
+            termlog.prune(cfg.get('output_days', 30))
+        except Exception:
+            pass
         cap = cfg['max_rows']
         if cap > 0:
             total = db.isolated('SELECT COUNT(*) FROM audit_log').fetchone()[0]

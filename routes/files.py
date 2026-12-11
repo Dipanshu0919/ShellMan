@@ -398,6 +398,10 @@ def transfer_to_server(server_id):
     dst = Server.query.get(int(dst_id))
     if not dst:
         return jsonify({'success': False, 'error': 'Destination server not found'}), 404
+    from services import access
+    from routes.auth_helpers import get_current_user
+    if not access.can(get_current_user(), dst.id, 'files'):
+        return jsonify({'success': False, 'error': 'You do not have File Manager access on the destination server.'}), 403
     task_id = data.get('task_id') or ProgressTracker.generate_id()
     s2s.start(src, dst, paths, dest_dir, task_id, overwrite)
     audit('file.transfer', f'{src.name} -> {dst.name}:{dest_dir}', f'{len(paths)} item(s): ' + ', '.join(paths[:5]))

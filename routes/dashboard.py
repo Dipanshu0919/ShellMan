@@ -11,16 +11,23 @@ dashboard_bp = Blueprint('dashboard', __name__)
 @login_required
 def index():
     servers = Server.query.all()
+    from services import access
+    from routes.auth_helpers import get_current_user
+    me = get_current_user()
+    visible = access.visible_server_ids(me)
+    if visible is not None:                    # a member only sees the servers a rule gives them
+        servers = [s for s in servers if s.id in visible]
     selected_server_id = request.args.get('server_id', type=int)
     
     selected_server = None
     if selected_server_id:
-        selected_server = Server.query.get(selected_server_id)
+        selected_server = next((s for s in servers if s.id == selected_server_id), None)
     if not selected_server and servers:
         selected_server = servers[0]
 
     initial_app = request.args.get('app', '')
-    return render_template('dashboard.html', servers=servers, selected_server=selected_server, initial_app=initial_app)
+    info = access.access_info(me, selected_server.id if selected_server else None)
+    return render_template('dashboard.html', servers=servers, selected_server=selected_server, initial_app=initial_app, access_info=info)
 
 @dashboard_bp.route('/api/servers/<int:server_id>/metrics')
 @login_required

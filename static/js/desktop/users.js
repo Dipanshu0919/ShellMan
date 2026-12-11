@@ -26,12 +26,13 @@
   };
   const ROLE_TEXT = {
     admin: 'Administrator: can do everything.',
+    member: 'Member: starts with no access. An administrator decides which servers and apps they may open in Team Access, and they can request more from a locked app.',
     viewer: 'Viewer: can only look (dashboard, fleet, history, logs, processes, services, Docker lists, alerts). Cannot run commands, open a terminal, change files or settings.'
   };
 
   const ShellmanUsersUI = {
     async append(container) {
-      if (!container || (window.DesktopConfig && window.DesktopConfig.userRole === 'viewer')) return;
+      if (!container || (window.DesktopConfig && ['viewer', 'member'].includes(window.DesktopConfig.userRole))) return;
       const card = document.createElement('div');
       card.className = 'sa-card';
       card.innerHTML = '<div class="sa-h">People who can sign in</div><div class="sa-d">Loading…</div>';
@@ -51,8 +52,11 @@
           <div class="sa-row" data-id="${u.id}">
             <div class="grow"><b>${esc(u.username)}</b>${u.id === r.me ? ' <span class="sa-sub">(you)</span>' : ''}
               <div class="sa-sub">last sign-in ${esc(ago(u.last_login))}${u.totp_enabled ? ' · 2FA on' : ''}</div></div>
-            <span class="sa-pill ${u.role === 'admin' ? 'sa-ok' : 'sa-mute'}">${u.role === 'admin' ? 'ADMIN' : 'VIEWER'}</span>
-            <button class="btn btn-secondary sa-btn" data-act="role">Make ${u.role === 'admin' ? 'viewer' : 'admin'}</button>
+            <span class="sa-pill ${u.role === 'admin' ? 'sa-ok' : 'sa-mute'}">${u.role === 'admin' ? 'ADMIN' : u.role === 'member' ? 'MEMBER' : 'VIEWER'}</span>
+            <select class="form-control" data-act="role" style="width:auto; font-size:.74rem; padding:.28rem .5rem;" aria-label="Role of ${esc(u.username)}">
+              <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Administrator</option>
+              <option value="member" ${u.role === 'member' ? 'selected' : ''}>Member</option>
+              <option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>Viewer</option></select>
             <button class="btn btn-secondary sa-btn" data-act="pw">Reset password</button>
             ${u.id === r.me ? '' : '<button class="btn btn-secondary sa-btn" data-act="del" style="color:var(--c-bad)">Delete</button>'}
           </div>`).join('')}</div><div class="sa-err" id="usMsg"></div>`;
@@ -61,11 +65,13 @@
       card.querySelectorAll('#usList .sa-row[data-id]').forEach(row => {
         const id = Number(row.dataset.id);
         const u = r.users.find(x => x.id === id);
-        row.querySelector('[data-act="role"]').onclick = async () => {
-          const role = u.role === 'admin' ? 'viewer' : 'admin';
-          if (!confirm(`Make ${u.username} a${role === 'admin' ? 'n administrator' : ' viewer'}? They will be signed out.`)) return;
+        const roleSel = row.querySelector('[data-act="role"]');
+        roleSel.onchange = async () => {
+          const role = roleSel.value;
+          const name = { admin: 'an administrator', viewer: 'a viewer', member: 'a member' }[role];
+          if (!confirm(`Make ${u.username} ${name}? They will be signed out.`)) { roleSel.value = u.role; return; }
           const res = await api(`/api/users/${id}`, 'PUT', { role });
-          if (res.success) { toast('Role changed', 'success'); this.load(); } else msg(res.error);
+          if (res.success) { toast('Role changed', 'success'); this.load(); } else { msg(res.error); roleSel.value = u.role; }
         };
         row.querySelector('[data-act="pw"]').onclick = () => {
           const open = row.nextElementSibling && row.nextElementSibling.classList.contains('us-pw');
@@ -97,7 +103,7 @@
       box.innerHTML = `<div class="sa-grid" style="margin-top:.2rem">
           <div><label>Username</label><input class="form-control" id="usName" autocomplete="off" placeholder="e.g. rahul"></div>
           <div><label>Password</label><input class="form-control" id="usPass" type="password" autocomplete="new-password"></div>
-          <div><label>Role</label><select class="form-control" id="usRole"><option value="viewer">Viewer (read-only)</option><option value="admin">Administrator</option></select></div>
+          <div><label>Role</label><select class="form-control" id="usRole"><option value="viewer">Viewer (read-only)</option><option value="member">Member (access set in Team Access)</option><option value="admin">Administrator</option></select></div>
         </div>
         <div class="sa-sub" id="usRoleHelp" style="margin-bottom:.5rem">${esc(ROLE_TEXT.viewer)}</div>
         <button class="btn btn-primary sa-btn" id="usSave">Create</button>`;

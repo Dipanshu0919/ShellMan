@@ -823,6 +823,7 @@ DesktopAppsController.prototype.launchServices = function (params = {}) {
         let svcs = [];
         const tbody = bodyEl.querySelector('#svcTableBody');
         const input = bodyEl.querySelector('#svcSearchInput');
+        if (params.filter) input.value = params.filter;
 
         const fetchSvcs = async () => {
           try {
@@ -1414,7 +1415,7 @@ DesktopAppsController.prototype.launchNetwork = function (params = {}) {
           <!-- Interfaces View -->
           <div id="viewInterfaces_${netWinId}" style="flex:1; display:none; flex-direction:column; min-height:0; padding:1rem; overflow-y:auto;">
             <div style="font-size:0.74rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.4rem; text-transform:uppercase;">Network Interfaces &amp; Link Statistics</div>
-            <pre id="netIfacesPre_${netWinId}" style="background:var(--bg-system); border:1px solid var(--border-subtle); border-radius:6px; padding:0.85rem; font-family:monospace; font-size:0.75rem; color:var(--text-muted); white-space:pre-wrap; line-height:1.45; margin:0;">Loading interface stats...</pre>
+            <pre id="netIfacesPre_${netWinId}" style="background:var(--bg-system); border:1px solid var(--border-subtle); border-radius:6px; padding:0.85rem; font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted); white-space:pre-wrap; line-height:1.45; margin:0;">Loading interface stats...</pre>
           </div>
         </div>
       `,
@@ -1489,8 +1490,8 @@ DesktopAppsController.prototype.launchNetwork = function (params = {}) {
                   ` : ''}
                 </div>
               </td>
-              <td style="font-size:0.72rem; font-family:monospace; color:var(--text-muted);">${c.recv_q} / ${c.send_q}</td>
-              <td><span style="font-size:0.73rem; font-family:monospace; color:var(--text-secondary);">${c.process}</span></td>
+              <td style="font-size:0.72rem; font-family:var(--font-mono); color:var(--text-muted);">${c.recv_q} / ${c.send_q}</td>
+              <td><span style="font-size:0.73rem; font-family:var(--font-mono); color:var(--text-secondary);">${c.process}</span></td>
             </tr>
           `).join('');
 
@@ -1548,7 +1549,7 @@ DesktopAppsController.prototype.launchNetwork = function (params = {}) {
                 topList.innerHTML = topIps.map(item => `
                   <div style="display:inline-flex; align-items:center; background:rgba(var(--wash),0.04); border:1px solid var(--border-subtle); border-radius:4px; padding:1px 3px;">
                     <button type="button" class="btn btn-ghost btn-xs btn-chip-ip" data-ip="${item.ip}" style="display:flex; align-items:center; gap:0.3rem; padding:0.12rem 0.35rem; font-size:0.7rem; white-space:nowrap; border:none;">
-                      <span style="font-family:monospace; color:var(--text-primary);">${item.ip}</span>
+                      <span style="font-family:var(--font-mono); color:var(--text-primary);">${item.ip}</span>
                       <span class="badge" style="background:${item.count > 10 ? 'var(--c-bad)' : 'rgba(56,189,248,0.2)'}; color:${item.count > 10 ? '#fff' : 'var(--c-teal)'}; font-weight:700;">${item.count}</span>
                     </button>
                     <button type="button" class="btn btn-ghost btn-xs btn-ban-chip" data-ip="${item.ip}" title="Block ${item.ip} in Firewall" style="padding:0.1rem 0.3rem; font-size:0.65rem; color:var(--c-bad); border:none;">Ban</button>
@@ -1582,7 +1583,7 @@ DesktopAppsController.prototype.launchNetwork = function (params = {}) {
                   <tr>
                     <td><span class="badge" style="background:rgba(var(--wash),0.06); font-size:0.68rem;">${p.proto.toUpperCase()}</span></td>
                     <td><code style="font-size:0.75rem;">${p.local_addr}</code></td>
-                    <td><span style="font-size:0.74rem; font-family:monospace;">${p.process}</span></td>
+                    <td><span style="font-size:0.74rem; font-family:var(--font-mono);">${p.process}</span></td>
                   </tr>
                 `).join('');
               }

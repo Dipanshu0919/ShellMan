@@ -126,7 +126,7 @@ DesktopAppsController.prototype.launchApache = function (params = {}) {
       };
       const render = () => {
         drawTabs();
-        if (st && !st.installed) { pane.innerHTML = '<div style="padding:3rem;text-align:center;color:var(--text-muted);">Apache is not installed on this server.</div>'; return; }
+        if (st && !st.installed) { pane.innerHTML = '<div style="padding:3rem;text-align:center;color:var(--text-muted);font-size:.85rem;">Apache is not installed on this server.</div>'; return; }
         ({ sites: renderSites, editor: renderEditor, modules: renderModules, logs: renderLogs, ssl: renderSsl }[tab] || renderSites)();
       };
 

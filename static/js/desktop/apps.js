@@ -278,7 +278,7 @@ class DesktopAppsController {
       return;
     }
 
-    if (!this.serverId && appId !== 'servers' && appId !== 'settings' && appId !== 'media' && appId !== 'fleet' && appId !== 'history') {
+    if (!this.serverId && appId !== 'servers' && appId !== 'settings' && appId !== 'media' && appId !== 'fleet' && appId !== 'history' && appId !== 'runbooks' && appId !== 'scratchpad') {
       this.launchSettings({ tab: 'servers' });
       return;
     }
@@ -298,6 +298,11 @@ class DesktopAppsController {
       case 'processes':
         return this.launchProcesses(params);
       case 'jobs': return this.launchJobs(params);
+      case 'teamaccess': return this.launchTeamAccess(params);
+      case 'ports': return this.launchPorts(params);
+      case 'privateapp': return this.launchPrivateApp(params);
+      case 'runbooks': return this.launchRunbooks(params);
+      case 'scratchpad': return this.launchScratchpad(params);
       case 'projects':
       case 'workspaces': return this.launchProjects(params);
       case 'services':

@@ -295,7 +295,7 @@
           else if (act === 'edit' && ws) showForm(ws);
           else if (act === 'launch' && ws) open(ws);
           else if (act === 'delete' && ws) {
-            const ok = await DesktopModal.confirm({ title: 'Delete workspace', message: `Delete the workspace "${ws.name}"? Your files and servers are not touched.`, confirmText: 'Delete', confirmClass: 'btn-danger' });
+            const ok = await DesktopModal.confirm({ title: 'Delete workspace', message: `Delete the workspace "${ws.name}"? Your files and servers are not touched.`, confirmText: 'Delete', isDanger: true });
             if (!ok) return;
             await jfetch(`/api/project-workspaces/${ws.id}`, { method: 'DELETE' });
             toast('Workspace deleted', 'info');

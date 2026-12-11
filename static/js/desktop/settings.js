@@ -56,6 +56,10 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
               <span>Audit Log</span>
             </div>
+            <div class="settings-nav-item" data-tab="termlog" id="tabNav_termlog_${setWinId}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+              <span>Terminal Recordings</span>
+            </div>
             <div class="settings-nav-item" data-tab="pwa" id="tabNav_pwa_${setWinId}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
               <span>Desktop App (PWA)</span>
@@ -793,8 +797,8 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
         const renderAdminTab = async () => {
           contentPane.innerHTML = `
             <div>
-              <h3 class="settings-section-title">Admin & Account Security</h3>
-              <p class="settings-section-desc">Manage ShellMan master control credentials and access keys.</p>
+              <h3 class="settings-section-title">${['viewer', 'member'].includes(window.DesktopConfig && window.DesktopConfig.userRole) ? 'My Account' : 'Admin & Account Security'}</h3>
+              <p class="settings-section-desc">${['viewer', 'member'].includes(window.DesktopConfig && window.DesktopConfig.userRole) ? 'Your own password, two-factor sign-in and signed-in devices. Nobody else\'s account is changed here.' : 'Manage ShellMan master control credentials and access keys.'}</p>
 
               <!-- Profile Details Card -->
               <div class="settings-card" style="margin-bottom:1.25rem;">
@@ -964,7 +968,7 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
                     return;
                   }
                   codesGrid.innerHTML = activeCodesList.map(c => `
-                    <code style="background:rgba(var(--shade),0.35); padding:0.35rem 0.5rem; border-radius:4px; font-size:0.8rem; text-align:center; color:var(--sm-accent); font-family:monospace; border:1px solid color-mix(in srgb, var(--sm-accent) 20%, transparent); user-select:all; display:block;">${c}</code>
+                    <code style="background:rgba(var(--shade),0.35); padding:0.35rem 0.5rem; border-radius:4px; font-size:0.8rem; text-align:center; color:var(--sm-accent); font-family:var(--font-mono); border:1px solid color-mix(in srgb, var(--sm-accent) 20%, transparent); user-select:all; display:block;">${c}</code>
                   `).join('');
                 };
 
@@ -1108,7 +1112,7 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
                               </p>
                               <div style="font-size:0.72rem; color:var(--text-muted); margin-bottom:0.25rem;">Manual Entry Secret Key:</div>
                               <div style="display:flex; align-items:center; gap:0.4rem; background:rgba(var(--shade),0.3); border:1px solid var(--border-color); border-radius:6px; padding:0.35rem 0.6rem;">
-                                <code style="font-size:0.8rem; font-family:monospace; color:var(--sm-accent); flex:1; letter-spacing:0.05em;">${sRes.secret}</code>
+                                <code style="font-size:0.8rem; font-family:var(--font-mono); color:var(--sm-accent); flex:1; letter-spacing:0.05em;">${sRes.secret}</code>
                                 <button class="btn btn-secondary btn-xs" id="btnCopySecret_${setWinId}" style="padding:0.2rem 0.5rem; font-size:0.7rem;">Copy</button>
                               </div>
                             </div>
@@ -1124,7 +1128,7 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
                               Store these backup codes safely. If you lose access to your device, each code can be used once to log in.
                             </p>
                             <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.4rem;">
-                              ${sRes.backup_codes.map(c => `<code style="background:rgba(var(--shade),0.3); padding:0.2rem 0.4rem; border-radius:4px; font-size:0.75rem; text-align:center; color:var(--text-secondary); font-family:monospace;">${c}</code>`).join('')}
+                              ${sRes.backup_codes.map(c => `<code style="background:rgba(var(--shade),0.3); padding:0.2rem 0.4rem; border-radius:4px; font-size:0.75rem; text-align:center; color:var(--text-secondary); font-family:var(--font-mono);">${c}</code>`).join('')}
                             </div>
                           </div>
 
@@ -1134,7 +1138,7 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
                             <div style="display:flex; gap:0.5rem;">
                               <input type="text" id="inpVerifyCode_${setWinId}" maxlength="6" class="form-control" placeholder="123456"
                                      autocomplete="one-time-code"
-                                     style="width:130px; font-size:1.1rem; letter-spacing:0.2em; text-align:center; font-family:monospace; font-weight:700;">
+                                     style="width:130px; font-size:1.1rem; letter-spacing:0.2em; text-align:center; font-family:var(--font-mono); font-weight:700;">
                               <button class="btn btn-primary btn-sm" id="btnConfirm2FA_${setWinId}">Verify & Enable</button>
                               <button class="btn btn-secondary btn-sm" id="btnCancel2FA_${setWinId}">Cancel</button>
                             </div>
@@ -2310,6 +2314,10 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
             contentPane.innerHTML = '<div><h3 class="settings-section-title">Audit Log</h3><div id="auditMount_' + setWinId + '"></div></div>';
             if (window.ShellmanAuditUI) ShellmanAuditUI.mount(contentPane.querySelector('#auditMount_' + setWinId));
           }
+          else if (tab === 'termlog') {
+            contentPane.innerHTML = '<div><h3 class="settings-section-title">Terminal Recordings</h3><div id="tlMount_' + setWinId + '"></div></div>';
+            if (window.ShellmanTermLogUI) ShellmanTermLogUI.mount(contentPane.querySelector('#tlMount_' + setWinId));
+          }
           else if (tab === 'about') renderAboutTab();
           else if (tab === 'pwa') renderPwaTab();
         };
@@ -2323,12 +2331,14 @@ DesktopAppsController.prototype.launchSettings = function (params = {}) {
 
         // Initial tab render
         // A read-only account only gets its own sign-in, appearance and the About page.
-        if (window.DesktopConfig && window.DesktopConfig.userRole === 'viewer') {
-          ['servers', 'alerts', 'backup', 'audit'].forEach(t => {
+        if (window.DesktopConfig && ['viewer', 'member'].includes(window.DesktopConfig.userRole)) {
+          const lbl = bodyEl.querySelector('.settings-nav-item[data-tab="admin"] span');
+          if (lbl) lbl.textContent = 'My Account';
+          ['servers', 'alerts', 'backup', 'audit', 'termlog'].forEach(t => {
             const n = bodyEl.querySelector(`.settings-nav-item[data-tab="${t}"]`);
             if (n) n.style.display = 'none';
           });
-          if (['servers', 'alerts', 'backup', 'audit'].includes(currentTab)) currentTab = 'admin';
+          if (['servers', 'alerts', 'backup', 'audit', 'termlog'].includes(currentTab)) currentTab = 'admin';
         }
         renderTab(currentTab);
       }

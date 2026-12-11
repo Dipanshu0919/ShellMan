@@ -4,6 +4,31 @@
  */
 
 window.SHELLMAN_APPS = [
+  { id: 'ports', title: 'Port → App', shortTitle: 'Port → App', category: 'system',
+    desc: 'Search a port: which process, Docker container or systemd service holds it, with shortcuts to its logs and service. Server and this computer.',
+    gradient: 'linear-gradient(145deg,#0369a1,#075985)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="12" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="M8.4 12h4.6c1.6 0 2.4-.9 2.4-2.2V8M13 12h2.4c1.6 0 2.4.9 2.4 2.2V16"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'privateapp', title: 'Open Private App', shortTitle: 'Private App', category: 'system',
+    desc: 'Reach an app that listens on localhost on the server (for example port 3000) through an SSH tunnel. No public port needed.',
+    gradient: 'linear-gradient(145deg,#6d28d9,#4c1d95)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15" r="1.2" fill="#ffffff"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'runbooks', title: 'Runbooks', shortTitle: 'Runbooks', category: 'core',
+    desc: 'Approved one-click actions such as "Restart staging app". People run them without Terminal access.',
+    gradient: 'linear-gradient(145deg,#059669,#047857)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M9 11l2 2 4-4M9 16h6"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'scratchpad', title: 'Terminal Scratchpad', shortTitle: 'Scratchpad', category: 'core',
+    desc: 'Save terminal commands with notes and share them with teammates. A shared command is pasted, never run for you.',
+    gradient: 'linear-gradient(145deg,#d97706,#b45309)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l3 2.5L8 13M13 14h3"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'teamaccess', title: 'Team Access', shortTitle: 'Team Access', category: 'security',
+    desc: 'Decide which members and teams may open which apps on which server, and answer access requests.',
+    gradient: 'linear-gradient(145deg,#0f766e,#115e59)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 14.3c2 .7 3.5 2.6 3.5 5.7"/></svg>',
+    defaultDock: false, defaultDesktop: true },
   { id: 'projects', title: 'Project Workspaces', shortTitle: 'Workspaces', category: 'core',
     desc: 'Save a site or app once and open its folder, terminal and logs side by side with one click.',
     gradient: 'linear-gradient(145deg,#3b4f9a,#26356f)',
@@ -280,7 +305,7 @@ const DesktopCustomizer = {
   // A read-only account only gets the apps that just look.
   VIEWER_APPS: ['overview', 'processes', 'services', 'logs', 'hardware', 'network', 'docker', 'fleet', 'settings'],
   // Apps added after a person saved their own layout are appended once, so they do not stay invisible.
-  NEW_APPS: ['fleet', 'jobs'],
+  NEW_APPS: ['fleet', 'jobs', 'teamaccess', 'ports', 'privateapp', 'runbooks', 'scratchpad'],
 
   isViewer() {
     return !!(window.DesktopConfig && window.DesktopConfig.userRole === 'viewer');
@@ -288,7 +313,10 @@ const DesktopCustomizer = {
 
   getAllApps() {
     const all = window.SHELLMAN_APPS || [];
-    return this.isViewer() ? all.filter(a => this.VIEWER_APPS.includes(a.id)) : all;
+    if (this.isViewer()) return all.filter(a => this.VIEWER_APPS.includes(a.id));
+    // Members see every app (the locked ones carry a lock), except the administrator's own tool.
+    if (window.DesktopConfig && window.DesktopConfig.userRole === 'member') return all.filter(a => a.id !== 'teamaccess');
+    return all;
   },
 
   _addNewApps() {

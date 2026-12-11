@@ -266,7 +266,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
             const nsList = d.nameservers || [];
             const nsHtml = nsList.length > 0
               ? nsList.map(ns => `
-                  <span class="badge" style="background:rgba(var(--wash),0.04); font-family:monospace; font-size:0.68rem; color:var(--text-secondary); margin-right:3px;">
+                  <span class="badge" style="background:rgba(var(--wash),0.04); font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary); margin-right:3px;">
                     ${escapeHtml(ns)}
                     <button type="button" class="btn-copy-ns" data-ns="${escapeHtml(ns)}" style="background:none; border:none; color:var(--sm-accent); cursor:pointer; padding:0 2px; font-size:0.65rem;" title="Copy nameserver">&copy;</button>
                   </span>
@@ -628,7 +628,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
 
               return `
                 <tr>
-                  <td><span class="badge" style="background:color-mix(in srgb, var(--sm-accent) 15%, transparent); color:var(--sm-accent); font-family:monospace; font-weight:700;">${r.type}</span></td>
+                  <td><span class="badge" style="background:color-mix(in srgb, var(--sm-accent) 15%, transparent); color:var(--sm-accent); font-family:var(--font-mono); font-weight:700;">${r.type}</span></td>
                   <td><code style="font-size:0.75rem; color:var(--text-primary);">${escapeHtml(r.name)}</code></td>
                   <td>
                     <div style="display:flex; align-items:center; gap:0.35rem; max-width:320px;">
@@ -637,8 +637,8 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                     </div>
                   </td>
                   <td>${proxyBadge}</td>
-                  <td style="color:var(--text-muted); font-family:monospace;">${ttlDisplay}</td>
-                  <td style="color:var(--text-muted); font-family:monospace;">${r.priority !== undefined ? r.priority : '-'}</td>
+                  <td style="color:var(--text-muted); font-family:var(--font-mono);">${ttlDisplay}</td>
+                  <td style="color:var(--text-muted); font-family:var(--font-mono);">${r.priority !== undefined ? r.priority : '-'}</td>
                   <td style="text-align:right;">
                     <div style="display:flex; justify-content:flex-end; gap:0.25rem;">
                       <button class="btn btn-ghost btn-xs btn-edit-rec" data-rec='${escapeHtml(JSON.stringify(r))}' title="Edit Record">Edit</button>
@@ -735,7 +735,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
 
                   <div>
                     <label style="display:block; font-size:0.78rem; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Destination Server IP *</label>
-                    <input type="text" id="lnkDestIpInp_${domWinId}" class="form-control" placeholder="e.g. 20.219.23.4" value="${escapeHtml(domain.server_host || '')}" style="font-size:0.8rem; padding:0.45rem 0.65rem; font-family:monospace;">
+                    <input type="text" id="lnkDestIpInp_${domWinId}" class="form-control" placeholder="e.g. 20.219.23.4" value="${escapeHtml(domain.server_host || '')}" style="font-size:0.8rem; padding:0.45rem 0.65rem; font-family:var(--font-mono);">
                     <div id="lnkIpNotice_${domWinId}" style="margin-top:2px; font-size:0.68rem;"></div>
                   </div>
                 </div>
@@ -1057,7 +1057,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                     </div>
 
                     ${d.diagnostics.length > 0 ? `
-                      <div style="margin-top:0.5rem; padding:0.65rem 0.85rem; background:var(--bg-system); border:1px solid var(--border-subtle); border-radius:6px; font-family:monospace; font-size:0.72rem; color:var(--text-muted); line-height:1.5;">
+                      <div style="margin-top:0.5rem; padding:0.65rem 0.85rem; background:var(--bg-system); border:1px solid var(--border-subtle); border-radius:6px; font-family:var(--font-mono); font-size:0.72rem; color:var(--text-muted); line-height:1.5;">
                         ${d.diagnostics.map(msg => `<div>&bull; ${escapeHtml(msg)}</div>`).join('')}
                       </div>
                     ` : ''}
@@ -1188,7 +1188,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                   </button>
 
                   <div style="flex:1; min-width:280px; display:flex; flex-direction:column; gap:0.4rem;">
-                    <textarea id="inpPurgeUrls_${domWinId}" class="form-control" rows="2" placeholder="Purge specific URLs (one per line, e.g. https://${escapeHtml(domain.name)}/style.css)" style="font-size:0.74rem; font-family:monospace;"></textarea>
+                    <textarea id="inpPurgeUrls_${domWinId}" class="form-control" rows="2" placeholder="Purge specific URLs (one per line, e.g. https://${escapeHtml(domain.name)}/style.css)" style="font-size:0.74rem; font-family:var(--font-mono);"></textarea>
                     <button class="btn btn-secondary btn-xs" id="btnPurgeUrls_${domWinId}" style="align-self:flex-start; font-size:0.72rem;">
                       Purge Specific URLs
                     </button>
@@ -1442,7 +1442,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                           <span style="font-size:0.72rem; font-weight:700; color:var(--text-primary);">Certificate (.crt)</span>
                           <button class="btn btn-ghost btn-xs" id="btnCopyCert_${domWinId}" style="padding:1px 5px; font-size:0.68rem;">Copy</button>
                         </div>
-                        <textarea id="txtCert_${domWinId}" class="form-control" rows="6" readonly style="font-family:monospace; font-size:0.68rem;"></textarea>
+                        <textarea id="txtCert_${domWinId}" class="form-control" rows="6" readonly style="font-family:var(--font-mono); font-size:0.68rem;"></textarea>
                       </div>
 
                       <div>
@@ -1450,7 +1450,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                           <span style="font-size:0.72rem; font-weight:700; color:var(--text-primary);">Private Key (.key)</span>
                           <button class="btn btn-ghost btn-xs" id="btnCopyKey_${domWinId}" style="padding:1px 5px; font-size:0.68rem;">Copy</button>
                         </div>
-                        <textarea id="txtKey_${domWinId}" class="form-control" rows="6" readonly style="font-family:monospace; font-size:0.68rem;"></textarea>
+                        <textarea id="txtKey_${domWinId}" class="form-control" rows="6" readonly style="font-family:var(--font-mono); font-size:0.68rem;"></textarea>
                       </div>
                     </div>
 
@@ -1747,7 +1747,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                 </div>
                 <div>
                   <label style="display:block; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Cloudflare API Token *</label>
-                  <input type="password" id="cfTokenInp_${domWinId}" class="form-control" placeholder="Paste Cloudflare Scoped API Token" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem; font-family:monospace;" autocomplete="off">
+                  <input type="password" id="cfTokenInp_${domWinId}" class="form-control" placeholder="Paste Cloudflare Scoped API Token" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem; font-family:var(--font-mono);" autocomplete="off">
                   <span style="font-size:0.68rem; color:var(--text-muted); margin-top:2px; display:block;">Each token is tied to one Cloudflare account. Tokens are encrypted at rest using Fernet keys and never exposed in browser or API payloads. Adding a token from an account that is already connected updates it.</span>
                 </div>
 
@@ -1815,7 +1815,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
                 <span class="status-dot connected"></span>
                 <div style="flex:1; min-width:0;">
                   <div style="font-weight:700; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.label || a.account_name || ('Account ' + a.id))}</div>
-                  <div style="font-size:0.68rem; color:var(--text-muted); font-family:monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.account_name || '')} ${a.account_id ? '· ' + escapeHtml(a.account_id) : ''}</div>
+                  <div style="font-size:0.68rem; color:var(--text-muted); font-family:var(--font-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.account_name || '')} ${a.account_id ? '· ' + escapeHtml(a.account_id) : ''}</div>
                 </div>
                 <button type="button" class="btn btn-secondary btn-xs cf-acc-test" data-id="${a.id}">Test</button>
                 <button type="button" class="btn btn-danger btn-xs cf-acc-del" data-id="${a.id}">Disconnect</button>
@@ -1926,7 +1926,7 @@ DesktopAppsController.prototype.launchDomains = function (params = {}) {
 
                 <div>
                   <label style="display:block; font-weight:600; color:var(--text-secondary); margin-bottom:0.35rem;">Content / Target *</label>
-                  <input type="text" id="mRecContent_${domWinId}" class="form-control" value="${escapeHtml(r.content || '')}" placeholder="IPv4 address, hostname, or text" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem; font-family:monospace;">
+                  <input type="text" id="mRecContent_${domWinId}" class="form-control" value="${escapeHtml(r.content || '')}" placeholder="IPv4 address, hostname, or text" style="width:100%; font-size:0.8rem; padding:0.45rem 0.65rem; font-family:var(--font-mono);">
                 </div>
 
                 <div id="mRecProxyRow_${domWinId}">

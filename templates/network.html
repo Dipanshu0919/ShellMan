@@ -178,8 +178,8 @@
             <button class="btn btn-ghost btn-xs" style="padding:0 4px; font-size:0.68rem;" title="Copy IP" onclick="navigator.clipboard.writeText('${c.remote_ip}')">&copy;</button>
           </div>
         </td>
-        <td style="font-size:0.74rem; font-family:monospace; color:var(--text-muted);">${c.recv_q} / ${c.send_q}</td>
-        <td><span style="font-size:0.75rem; font-family:monospace; color:var(--text-secondary);">${c.process}</span></td>
+        <td style="font-size:0.74rem; font-family:var(--font-mono); color:var(--text-muted);">${c.recv_q} / ${c.send_q}</td>
+        <td><span style="font-size:0.75rem; font-family:var(--font-mono); color:var(--text-secondary);">${c.process}</span></td>
       </tr>
     `).join('');
   }
@@ -217,7 +217,7 @@
         } else {
           topContainer.innerHTML = topIps.map(item => `
             <button class="btn btn-secondary btn-xs" style="display:flex; align-items:center; gap:0.4rem; padding:0.25rem 0.55rem; font-size:0.74rem;" onclick="filterByIp('${item.ip}')">
-              <span style="color:var(--text-primary); font-family:monospace;">${item.ip}</span>
+              <span style="color:var(--text-primary); font-family:var(--font-mono);">${item.ip}</span>
               <span class="badge" style="background:${item.count > 10 ? '#ef4444' : 'rgba(56,189,248,0.2)'}; color:${item.count > 10 ? '#fff' : '#38bdf8'}; font-weight:700;">${item.count}</span>
             </button>
           `).join('');
@@ -236,7 +236,7 @@
             <tr>
               <td><span class="badge" style="background: rgba(var(--wash),0.06); font-size:0.7rem;">${p.proto.toUpperCase()}</span></td>
               <td><code style="font-size:0.76rem;">${p.local_addr}</code></td>
-              <td><span style="font-size:0.75rem; font-family:monospace;">${p.process}</span></td>
+              <td><span style="font-size:0.75rem; font-family:var(--font-mono);">${p.process}</span></td>
             </tr>
           `).join('');
         }

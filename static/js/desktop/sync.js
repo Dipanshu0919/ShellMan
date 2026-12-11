@@ -77,7 +77,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
                     </span>
                   </label>
                   <div style="display:flex; gap:0.4rem; margin-bottom:0.35rem;">
-                    <input type="text" id="rsyncLocalPath_${syncWinId}" value="${defaultLocalPath}" class="form-control" style="flex:1; font-family:monospace; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="~/myproject/ or /home/user/code/">
+                    <input type="text" id="rsyncLocalPath_${syncWinId}" value="${defaultLocalPath}" class="form-control" style="flex:1; font-family:var(--font-mono); font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="~/myproject/ or /home/user/code/">
                     <button type="button" class="btn btn-secondary btn-xs" id="btnBrowseLocal_${syncWinId}" style="display:inline-flex; align-items:center; gap:0.3rem; padding:0 0.65rem;" title="Browse Local Machine Folders">
                       <svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                       Browse...
@@ -101,7 +101,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
                     </span>
                   </label>
                   <div style="display:flex; gap:0.4rem; margin-bottom:0.35rem;">
-                    <input type="text" id="rsyncRemotePath_${syncWinId}" value="${defaultRemotePath}" class="form-control" style="flex:1; font-family:monospace; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/ or /opt/app/">
+                    <input type="text" id="rsyncRemotePath_${syncWinId}" value="${defaultRemotePath}" class="form-control" style="flex:1; font-family:var(--font-mono); font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/ or /opt/app/">
                     <button type="button" class="btn btn-secondary btn-xs" id="btnBrowseRemote_${syncWinId}" style="display:inline-flex; align-items:center; gap:0.3rem; padding:0 0.65rem;" title="Browse Server Folders">
                       <svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                       Browse...
@@ -128,7 +128,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
                     </span>
                   </label>
                   <div style="display:flex; gap:0.4rem; margin-bottom:0.35rem;">
-                    <input type="text" id="rsyncServerSrc_${syncWinId}" value="${defaultServerSrc}" class="form-control" style="flex:1; font-family:monospace; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/">
+                    <input type="text" id="rsyncServerSrc_${syncWinId}" value="${defaultServerSrc}" class="form-control" style="flex:1; font-family:var(--font-mono); font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/">
                     <button type="button" class="btn btn-secondary btn-xs" id="btnBrowseServerSrc_${syncWinId}" style="display:inline-flex; align-items:center; gap:0.3rem; padding:0 0.65rem;" title="Browse Server Folders">
                       <svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                       Browse...
@@ -162,7 +162,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
                     </span>
                   </label>
                   <div style="display:flex; gap:0.4rem; margin-bottom:0.35rem;">
-                    <input type="text" id="rsyncServerDst_${syncWinId}" value="${defaultServerDst}" class="form-control" style="flex:1; font-family:monospace; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/backup/">
+                    <input type="text" id="rsyncServerDst_${syncWinId}" value="${defaultServerDst}" class="form-control" style="flex:1; font-family:var(--font-mono); font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/backup/">
                     <button type="button" class="btn btn-secondary btn-xs" id="btnBrowseServerDst_${syncWinId}" style="display:inline-flex; align-items:center; gap:0.3rem; padding:0 0.65rem;" title="Browse Server Folders">
                       <svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                       Browse...
@@ -230,7 +230,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
               </div>
 
               <!-- Terminal log display -->
-              <div id="syncLogArea_${syncWinId}" style="flex:1; padding:0.85rem; font-family:monospace; font-size:0.8rem; line-height:1.45; overflow-y:auto; color:var(--text-secondary); white-space:pre-wrap; word-break:break-all;">
+              <div id="syncLogArea_${syncWinId}" style="flex:1; padding:0.85rem; font-family:var(--font-mono); font-size:0.8rem; line-height:1.45; overflow-y:auto; color:var(--text-secondary); white-space:pre-wrap; word-break:break-all;">
 Ready. Choose your sync mode and folders on the left, then click "Preview Changes" to inspect differences or "Sync Now" to start transferring.
               </div>
             </div>

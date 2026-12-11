@@ -44,7 +44,11 @@ from models.alert import AlertRule, AlertEvent, AlertChannel
 from models.timelimit import TimeLimit, ServerUsage
 from models.github_token import GithubToken
 from models.tunnel_setting import TunnelSetting
+from models.team_access import Team, TeamMember, AccessGrant, AccessRequest
 from models.project_workspace import ProjectWorkspace
+from models.terminal_log import TerminalLog, TerminalLogEntry
+from models.runbook import Runbook, RunbookGrant, RunbookRun
+from models.scratchpad import ScratchNote, ScratchShare
 from models.metric_sample import MetricSample, AppSetting
 
 # Initialize Flask-Sock
@@ -76,6 +80,12 @@ def create_app(config_class=Config):
     from routes.servers import servers_bp
     from routes.terminal import terminal_bp, register_terminal_sock
     from routes.projects import projects_bp
+    from routes.access import access_bp
+    from routes.termlog import termlog_bp
+    from routes.ports import ports_bp
+    from routes.tunnels import tunnels_bp
+    from routes.runbooks import runbooks_bp
+    from routes.scratchpad import scratch_bp
     from routes.files import files_bp
     from routes.services import services_bp
     from routes.processes import processes_bp
@@ -109,6 +119,12 @@ def create_app(config_class=Config):
     app.register_blueprint(servers_bp)
     app.register_blueprint(terminal_bp)
     app.register_blueprint(projects_bp)
+    app.register_blueprint(access_bp)
+    app.register_blueprint(termlog_bp)
+    app.register_blueprint(ports_bp)
+    app.register_blueprint(tunnels_bp)
+    app.register_blueprint(runbooks_bp)
+    app.register_blueprint(scratch_bp)
     app.register_blueprint(workspace_bp)
     app.register_blueprint(files_bp)
     app.register_blueprint(services_bp)
@@ -169,6 +185,11 @@ def create_app(config_class=Config):
 
     with app.app_context():
         db.create_all()
+        try:
+            from services.termlog import close_orphans
+            close_orphans()  # a restart ends every open terminal session
+        except Exception:
+            pass
         try:
             from services.audit import prune_now
             prune_now()  # apply audit-log retention at startup

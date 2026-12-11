@@ -52,6 +52,8 @@
       initialApp: "{{ initial_app or '' }}"
     };
 
+    window.DesktopAccessInfo = {{ (access_info or none)|tojson }};
+
     window.DesktopServersList = [
       {% for s in servers %}
         {
@@ -548,6 +550,7 @@
 <script src="{{ static_v('js/desktop/wallpaper.js') }}"></script>
 <script src="{{ static_v('js/desktop/settings.js') }}"></script>
 <script src="{{ static_v('js/desktop/alerts_audit.js') }}"></script>
+<script src="{{ static_v('js/desktop/termlog.js') }}"></script>
 <script src="{{ static_v('js/desktop/users.js') }}"></script>
 <script src="{{ static_v('js/desktop/fleet3d.js') }}"></script>
 <script src="{{ static_v('js/desktop/fleet.js') }}"></script>
@@ -555,7 +558,14 @@
 <script src="{{ static_v('js/desktop/sqlviewer.js') }}"></script>
 <script src="{{ static_v('js/desktop/apps_ext.js') }}"></script>
 <script src="{{ static_v('js/desktop/mail.js') }}"></script>
+<script src="{{ static_v('js/desktop/ui2.js') }}"></script>
 <script src="{{ static_v('js/desktop/projects.js') }}"></script>
+<script src="{{ static_v('js/desktop/ports.js') }}"></script>
+<script src="{{ static_v('js/desktop/privateapp.js') }}"></script>
+<script src="{{ static_v('js/desktop/runbooks.js') }}"></script>
+<script src="{{ static_v('js/desktop/scratchpad.js') }}"></script>
+<script src="{{ static_v('js/desktop/teamaccess.js') }}"></script>
+<script src="{{ static_v('js/desktop/access.js') }}"></script>
 <script src="{{ static_v('js/desktop/main.js') }}"></script>
 
 </body>

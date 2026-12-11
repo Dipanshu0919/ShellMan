@@ -106,14 +106,14 @@
         const escaped = (cfg.output || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         bodyHtml = `
           <div style="display:flex; flex-direction:column; gap:0.5rem; flex:1; min-height:0;">
-            ${cfg.subtitle ? `<div style="font-size:0.75rem; color:var(--text-muted, var(--text-muted)); font-family:monospace; word-break:break-all;">${cfg.subtitle}</div>` : ''}
+            ${cfg.subtitle ? `<div style="font-size:0.75rem; color:var(--text-muted, var(--text-muted)); font-family:var(--font-mono); word-break:break-all;">${cfg.subtitle}</div>` : ''}
             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.15rem;">
               <span style="font-size:0.7rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">Output Details</span>
               <button type="button" class="btn btn-secondary btn-xs" id="dmCopyOutputBtn" style="font-size:0.68rem; padding:0.15rem 0.5rem;">
                 Copy Output
               </button>
             </div>
-            <div id="dmOutputPane" style="background:var(--bg-system); border:1px solid var(--border-subtle, rgba(var(--wash),0.08)); border-radius:6px; padding:0.75rem; font-family:monospace; font-size:0.78rem; line-height:1.45; color:var(--text-secondary); max-height:360px; overflow-y:auto; white-space:pre-wrap; word-break:break-all;">${escaped}</div>
+            <div id="dmOutputPane" style="background:var(--bg-system); border:1px solid var(--border-subtle, rgba(var(--wash),0.08)); border-radius:6px; padding:0.75rem; font-family:var(--font-mono); font-size:0.78rem; line-height:1.45; color:var(--text-secondary); max-height:360px; overflow-y:auto; white-space:pre-wrap; word-break:break-all;">${escaped}</div>
           </div>
         `;
       } else if (cfg.type === 'prompt') {
@@ -136,7 +136,7 @@
             <div style="display:flex; align-items:center; gap:0.5rem; min-width:0;">
               ${iconSvg}
               <span style="font-weight:700; font-size:0.88rem; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${cfg.title}</span>
-              ${isOutput && cfg.exitCode !== null && cfg.exitCode !== undefined ? `<span style="font-size:0.68rem; padding:0.1rem 0.4rem; border-radius:3px; font-weight:700; font-family:monospace; ${cfg.isSuccess ? 'background:rgba(16,185,129,0.15); color:var(--c-ok);' : 'background:rgba(239,68,68,0.15); color:var(--c-bad);'}">EXIT ${cfg.exitCode}</span>` : ''}
+              ${isOutput && cfg.exitCode !== null && cfg.exitCode !== undefined ? `<span style="font-size:0.68rem; padding:0.1rem 0.4rem; border-radius:3px; font-weight:700; font-family:var(--font-mono); ${cfg.isSuccess ? 'background:rgba(16,185,129,0.15); color:var(--c-ok);' : 'background:rgba(239,68,68,0.15); color:var(--c-bad);'}">EXIT ${cfg.exitCode}</span>` : ''}
             </div>
             <button class="btn btn-secondary btn-xs" id="dmCloseBtn" style="padding:0.15rem 0.45rem; line-height:1;">&times;</button>
           </div>

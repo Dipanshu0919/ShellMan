@@ -10,7 +10,7 @@ from services.audit import audit
 
 users_bp = Blueprint('users', __name__)
 
-ROLES = ('admin', 'viewer')
+ROLES = ('admin', 'viewer', 'member')     # member = member: what they may open is set in Team Access
 _NAME_RE = re.compile(r'^[A-Za-z0-9_.@-]{3,80}$')
 
 
@@ -48,7 +48,7 @@ def add_user():
     if not _NAME_RE.match(username):
         return jsonify({'success': False, 'error': 'Username needs 3 to 80 letters, digits or . _ @ -'}), 400
     if role not in ROLES:
-        return jsonify({'success': False, 'error': 'Role must be admin or viewer.'}), 400
+        return jsonify({'success': False, 'error': 'Role must be admin, viewer or member.'}), 400
     problem = password_problem(password, username)
     if problem:
         return jsonify({'success': False, 'error': problem}), 400
@@ -76,7 +76,7 @@ def edit_user(user_id):
     if 'role' in data:
         role = (data.get('role') or '').strip()
         if role not in ROLES:
-            return jsonify({'success': False, 'error': 'Role must be admin or viewer.'}), 400
+            return jsonify({'success': False, 'error': 'Role must be admin, viewer or member.'}), 400
         if role != user.role:
             if user.role == 'admin' and _admin_count() <= 1:
                 return jsonify({'success': False, 'error': 'There must be at least one administrator.'}), 400
@@ -112,6 +112,14 @@ def delete_user(user_id):
     if user.role == 'admin' and _admin_count() <= 1:
         return jsonify({'success': False, 'error': 'There must be at least one administrator.'}), 400
     name = user.username
+    from services import access as _access
+    _access.clear_for_user(user.id)
+    try:
+        from routes import runbooks as _rb, scratchpad as _sp
+        _rb.clear_for_user(user.id)
+        _sp.clear_for_user(user.id)
+    except Exception:
+        pass
     db.session.delete(user)
     db.session.commit()
     audit('user.delete', target=name)

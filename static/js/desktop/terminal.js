@@ -10,6 +10,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
       if (existing && existing.termServerId === this.serverId && typeof existing.addTerminalTab === 'function') {
         if (existing.isMinimized) WindowManager.restoreWindow(existing.id);
         WindowManager.focusWindow(existing.id);
+        if (params.paste && typeof existing.pasteToTerminal === 'function') { existing.pasteToTerminal(params.paste); return existing; }
         if (params.newWindow || params.path || params.cwd) existing.addTerminalTab({ path: params.path || params.cwd || '', command: params.command || '' });
         return existing;
       }
@@ -158,6 +159,7 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
         const createSession = (opts = {}) => {
           const path = opts.path || '';
           let pendingCommand = opts.command || '';
+          let pendingPaste = opts.paste || '';     // typed into the prompt but NOT run: the person reads it first
           const folder = path ? (path.split('/').filter(Boolean).pop() || path) : '';
           const sess = {
             id: ++counter, path, idleMin: 0, dotClass: 'connected', statusText: 'PTY Active',
@@ -255,6 +257,11 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
                 setTimeout(() => {
                   if (sess.socket && sess.socket.readyState === WebSocket.OPEN) sess.socket.send(JSON.stringify({ type: 'input', data: payload }));
                 }, 1200);
+              }
+              if (pendingPaste) {
+                const text = pendingPaste;
+                pendingPaste = '';
+                setTimeout(() => { try { term.paste(text); term.focus(); } catch (_) {} }, 1300);
               }
               // Keep-alive so proxies / NAT (nginx, Cloudflare, mobile networks) do not drop a quiet socket.
               clearInterval(sess.pingTimer);
@@ -488,7 +495,8 @@ DesktopAppsController.prototype.launchTerminal = function (params = {}) {
         };
 
         winObj.addTerminalTab = (o) => createSession(o || {});
-        createSession({ path: initialPath, command: params.command || '' });
+        winObj.pasteToTerminal = (text) => { if (active && active.term) { active.term.paste(text); active.term.focus(); } };
+        createSession({ path: initialPath, command: params.command || '', paste: params.paste || '' });
 
         setTimeout(fitActive, 120);
         winObj.onResize = fitActive;

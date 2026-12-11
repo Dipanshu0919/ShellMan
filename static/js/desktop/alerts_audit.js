@@ -306,7 +306,7 @@
         </div>
         <label style="display:flex;align-items:flex-start;gap:.5rem;margin:.1rem 0 .7rem;cursor:pointer;font-size:.76rem;color:var(--text-primary,var(--text-primary))">
           <input type="checkbox" id="auRecord" ${(c.record_terminal ?? 1) ? 'checked' : ''} style="margin-top:2px">
-          <span><b>Record typed terminal commands.</b> Each command a person types in the terminal is saved here as "terminal.command", with who, which server and when. Screen output is never stored, and text typed at password prompts is replaced by [hidden input].</span>
+          <span><b>Record typed terminal commands.</b> Each command a person types in the terminal is saved here as "terminal.command", with who, which server and when. What the commands print is stored only when you switch that on in Terminal Recordings. Text typed at password prompts is replaced by [hidden input].</span>
         </label>
         <button class="btn btn-primary sa-btn" id="auSave">Save &amp; clean now</button>
         <hr style="border:0;border-top:1px solid var(--border-color,var(--sm-line-strong));margin:.9rem 0">

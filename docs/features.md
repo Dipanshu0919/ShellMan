@@ -644,3 +644,63 @@ Save a working set once, open it with one click. A workspace stores a server and
 - **Colours.** Environment is Production (red), Staging (amber), Development (green) or Custom. Windows opened from a workspace get a coloured title bar edge and a chip such as `Website · Production`, so production is never mistaken for staging. The colour can be changed per workspace.
 - Paths must be absolute and cannot contain quotes, `$`, backticks, `;` or `..`. Viewer accounts cannot manage workspaces. Deleting a server deletes its workspaces.
 - The virtual desktop numbers (1 to 4) sit beside the dock, not at the top of the screen, so they never cover a window's title bar.
+
+## 42. Team Access
+
+When several people use one ShellMan, each gets a member login. The administrator decides, per member or per team, which servers they see and which apps they may open on each server.
+
+- **Member accounts.** Create them in **Team Access > Members** (or Settings > People, role *Member*). A new member starts with no access and sees no server.
+- **Rules.** One rule = one member or team + one server + a list of apps (Terminal, File Manager, Code, Docker, Services, Logs, Git Deployment and so on) + how long it lasts (permanent, 1 hour to 30 days). The same person can have different rules on Staging and on Production. Examples: Developer on Staging gets Terminal + File Manager; Support on Production gets Logs only; DevOps on Production gets Services + Git Deployment. Presets (Developer, Support, DevOps) fill in a starting set.
+- **Teams.** Put members in a team and give the team the rule. Members keep their own rules too. Access is the union of all rules that apply.
+- **Desktop.** Every app is shown. Apps the member cannot open on the current server are dimmed and carry a lock icon. Clicking one shows **Request access** with an optional reason.
+- **Requests.** Requests appear in **Team Access > Requests** (and as a red count on the Team Access icon). The administrator approves (permanent or for 1 hour to 30 days) or denies. Approval adds the app to that member's own rule for that server. The member's desktop unlocks within 30 seconds, with a notice.
+- **Enforced on the server.** The locks are only the display. Every request is checked before any route runs: a member cannot reach an app, a server or an API they have no rule for, even by typing the address. This includes the terminal WebSocket. Copying files to another server needs File Manager access on the destination too.
+- **Administrator only.** Cloudflare Domains, Fleet, server management, users, settings backups, alerts, audit log and custom actions cannot be granted. Mail relay through another server is also administrator only.
+- **Servers.** Members only see servers they have a rule for. Deleting a server, team or member removes its rules.
+- Members keep control of their own sign-in (password, 2FA). Changing a role or password signs that person out everywhere.
+
+## 43. Terminal Recordings
+
+For a ShellMan that several people use. The administrator can see every command each account ran in the terminal, and when switched on, what the command printed. Open **Settings > Terminal Recordings** (administrators only; members and viewers do not see the tab and the server refuses the requests).
+
+- **What is recorded.** One recording per terminal session: user, server, IP address, start and end time. Inside it, one entry per line the person ran, with the time. A line that was completed with Tab or recalled from history is marked, and the entry also shows the line as the screen displayed it.
+- **Output.** Off by default. Turn on **Also record what each command prints** in the same tab. Output is stored per command (colour codes removed, progress lines reduced to their final state). Full-screen programs such as vim or top are listed, but their screen is not stored. Limits: 40,000 characters per command and about 3 MB of output per session; after that commands are still listed.
+- **Passwords.** Text typed at a password prompt is never stored; the entry reads "[hidden input]". Values such as `password=...`, `--token ...` or `-pSECRET` typed in a command are replaced by `***`. A command that prints a secret on screen, for example `cat` on a key file, leaves that secret in the recorded output.
+- **Notice for users.** When recording is on, members and viewers see "This session is recorded" in the terminal when it opens. Administrators do not.
+- **Viewing.** The list can be searched by user, server, IP, command or output. A session that is still open updates every 3 seconds. **Download .txt** saves a session as plain text. A finished session can be deleted; every view, download and delete is written to the Audit Log.
+- **Retention.** Recordings older than the number of days set in the same tab (default 30, 0 keeps them) are deleted automatically. A restart closes all open recordings.
+- **Settings tab for members and viewers.** The Settings window now shows them only **My Account** (their own password and 2-step sign-in), Appearance, Desktop App and About. They never could change another account; the tabs only looked as if they could.
+
+## 44. Port → App
+
+Search a port and see what holds it. Open **Port → App**, pick the view (**This computer**, administrators only, or the selected server), type a port and press Search. **List all listening ports** shows everything.
+
+- **Result.** The address, the process and its user, and what it is: a **ShellMan** process, a **Docker container**, a **systemd service** or a plain process.
+- **Shortcuts.** **Open logs** (System Logs for that service), **Open service** (Services, filtered to it), **Open Docker**, **Docker logs**, **Open Task Manager**, **Open private app** for ports that listen on localhost only, and **Copy** for the command that proves the finding.
+- **Root.** The server is read with `ss` over SSH. Without root some processes stay hidden; the page says so. Passwordless `sudo` shows them all.
+- **Access.** Members need the **Port → App** app on that server. The **This computer** view is administrator only. Viewers cannot use it.
+
+## 45. Open Private App
+
+Reach an app that listens only on `localhost` of a server (a dev app on port 3000, an admin panel) without opening a public port. Open **Open Private App**, enter the port, press **Open tunnel**, then **Open App**.
+
+- ShellMan opens an SSH tunnel to `127.0.0.1:<port>` on the server and listens on `127.0.0.1` of the machine that runs ShellMan, on a free port. Only loopback targets are allowed.
+- Each tunnel closes by itself after 1, 4, 12 or 24 hours. Open tunnels show as chips left of the dock, each with a **Close** button. Up to 8 tunnels per person and 20 in total.
+- Members need the **Open Private App** app on that server. Removing the grant closes their tunnels. Deleting a server closes its tunnels. Opening and closing is written to the Audit Log.
+- **Limit.** The forwarded port exists on the machine that runs ShellMan. If you reach a hosted ShellMan from another computer, your browser cannot open it and the window warns you. Use ShellMan on your own computer, or reach the hosted machine over its own tunnel.
+
+## 46. Runbooks
+
+An administrator defines buttons such as **Restart staging app**. A runbook is a name, a server, a command, a description, a time limit and an optional "Run it?" confirmation.
+
+- **Who may run it.** The administrator ticks individual members and/or teams per runbook. They run it without Terminal access. They see the name and description, not the command.
+- **Execution.** The command runs on the server with the SSH login ShellMan uses for that server. One run per runbook at a time (a second press is refused). Output is kept up to 20,000 characters. Every run is stored with user, time, exit code and output (**History**) and written to the Audit Log.
+- Disabled runbooks cannot be run. Deleting a member, team or server removes the grants and runbooks.
+
+## 47. Terminal Scratchpad
+
+Save terminal commands with a note. Share with nobody, with chosen members and teams, or with everyone.
+
+- **Paste into terminal** puts the command at the prompt of the reader's own terminal and does **not** press Enter. The reader reviews it and runs it. Commands with several lines ask first, because some shells run each line on paste.
+- A shared command can be copied to your own list (**Save a copy**). The owner edits or deletes; an administrator can delete any.
+- Do not save passwords or keys: everyone you share with can read the command. Limit 300 commands per person.

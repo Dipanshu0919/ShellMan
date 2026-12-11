@@ -184,6 +184,11 @@ def api_ssh_key_public():
 @login_required
 def api_servers_list():
     servers = Server.query.order_by(Server.id.asc()).all()
+    from services import access
+    from routes.auth_helpers import get_current_user
+    visible = access.visible_server_ids(get_current_user())
+    if visible is not None:                    # a member only sees the servers a rule gives them
+        servers = [s for s in servers if s.id in visible]
     return jsonify({
         'success': True,
         'servers': [s.to_dict() for s in servers]
@@ -334,6 +339,18 @@ def api_delete_server(server_id):
     ServerUsage.query.filter_by(server_id=server.id).delete()
     from models.project_workspace import ProjectWorkspace
     ProjectWorkspace.query.filter_by(server_id=server.id).delete()
+    from services import access as _access
+    _access.clear_for_server(server.id)
+    try:
+        from routes import runbooks as _rb
+        _rb.clear_for_server(server.id)
+    except Exception:
+        pass
+    try:
+        from services import private_tunnel
+        private_tunnel.close_for_server(server.id)
+    except Exception:
+        pass
     from services import history
     history.forget_server(server.id)
     db.session.delete(server)

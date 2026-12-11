@@ -5,7 +5,7 @@ import time
 from services.ssh_manager import ssh_manager
 from services.recorder import LineRecorder
 from services.audit import audit, get_config as audit_config
-from services import terminal_share
+from services import terminal_share, termlog
 import secrets
 
 logger = logging.getLogger('shellman.terminal')
@@ -39,10 +39,32 @@ class TerminalSession:
         self.user_id = user_id
         self.session_id = secrets.token_urlsafe(12)
         self.recorder = None
+        self.tlog = None
+        self.notice = ''
         self._closed_logged = False
         try:
-            if audit_config().get('record_terminal', 1):
+            cfg = audit_config()
+            if cfg.get('record_terminal', 1):
                 self.recorder = LineRecorder(self._record_line)
+                ip = ''
+                try:
+                    from security import client_ip
+                    ip = client_ip()
+                except Exception:
+                    pass
+                self.tlog = termlog.SessionLog(self.session_id, user_id, self.username, server, ip, cfg.get('record_output', 0))
+                if self.tlog.log_id is None:
+                    self.tlog = None
+                else:
+                    try:
+                        from models import db
+                        from models.user import User
+                        u = db.session.get(User, user_id) if user_id else None
+                        if u is not None and not u.is_admin:
+                            what = 'commands and their output' if cfg.get('record_output', 0) else 'commands'
+                            self.notice = f'\x1b[2m[This session is recorded: the administrator can see the {what}.]\x1b[0m\r\n'
+                    except Exception:
+                        pass
         except Exception:
             self.recorder = None
         self.client = None
@@ -60,15 +82,21 @@ class TerminalSession:
 
     def _record_line(self, text):
         audit('terminal.command', target=self.server.name, detail=text, username=self.username)
+        if self.tlog:
+            self.tlog.on_line(text)
 
     def _send(self, payload):
         with self._send_lock:
             self.ws.send(payload)
-        if terminal_share.sharing(self.session_id):
+        sharing = terminal_share.sharing(self.session_id)
+        if (sharing or self.tlog) and payload.startswith('{"type": "data"'):
             try:
                 msg = json.loads(payload)
                 if msg.get('type') == 'data':
-                    terminal_share.feed(self.session_id, msg.get('data', ''))
+                    if sharing:
+                        terminal_share.feed(self.session_id, msg.get('data', ''))
+                    if self.tlog:
+                        self.tlog.output(msg.get('data', ''))
             except Exception:
                 pass
 
@@ -77,6 +105,8 @@ class TerminalSession:
             self.started = time.time()
             terminal_share.register(self.session_id, self.user_id, f'{self.server.name}', self.cols, self.rows)
             self._send(json.dumps({'type': 'session', 'id': self.session_id}))
+            if self.notice:
+                self._send(json.dumps({'type': 'data', 'data': self.notice}))
             if time.time() - _NO_SHELL.get(self.server.id, 0) < _NO_SHELL_TTL:
                 self.client = ssh_manager._create_client(self.server)
                 self._start_command_mode(announce=False)
@@ -304,6 +334,8 @@ class TerminalSession:
         terminal_share.unregister(self.session_id)
         if self.cmd is not None:
             self.cmd.close()
+        if self.tlog:
+            self.tlog.close()
         if self.recorder and not self._closed_logged:
             self._closed_logged = True
             audit('terminal.close', target=self.server.name,

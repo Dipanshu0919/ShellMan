@@ -64,14 +64,14 @@ DesktopAppsController.prototype.launchGit = function (params = {}) {
 
                 <div>
                   <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.35rem;">Repository Clone URL</label>
-                  <input type="text" id="gitRepoInp_${gitWinId}" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="width:100%; font-family:monospace; font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="https://github.com/owner/repository.git">
+                  <input type="text" id="gitRepoInp_${gitWinId}" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="width:100%; font-family:var(--font-mono); font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="https://github.com/owner/repository.git">
                 </div>
 
                 <div style="display:grid; grid-template-columns:2fr 1fr; gap:0.75rem;">
                   <div>
                     <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.35rem;">Target Server Directory</label>
                     <div style="display:flex; gap:0.4rem;">
-                      <input type="text" id="gitPathInp_${gitWinId}" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="flex:1; font-family:monospace; font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/user/my-app">
+                      <input type="text" id="gitPathInp_${gitWinId}" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="flex:1; font-family:var(--font-mono); font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="/home/user/my-app">
                       <button type="button" class="btn btn-secondary btn-xs" id="btnBrowseGitPath_${gitWinId}" style="display:inline-flex; align-items:center; gap:0.3rem; padding:0 0.65rem;" title="Browse Server Folders">
                         <svg style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                         Browse...
@@ -80,13 +80,13 @@ DesktopAppsController.prototype.launchGit = function (params = {}) {
                   </div>
                   <div>
                     <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.35rem;">Branch</label>
-                    <input type="text" id="gitBranchInp_${gitWinId}" value="main" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="width:100%; font-family:monospace; font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="main">
+                    <input type="text" id="gitBranchInp_${gitWinId}" value="main" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="width:100%; font-family:var(--font-mono); font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="main">
                   </div>
                 </div>
 
                 <div>
                   <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-secondary); margin-bottom:0.35rem;">Post-Deployment Command (Optional)</label>
-                  <input type="text" id="gitPostCmdInp_${gitWinId}" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="width:100%; font-family:monospace; font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="npm install && npm run build">
+                  <input type="text" id="gitPostCmdInp_${gitWinId}" class="form-control" spellcheck="false" autocomplete="off" autocapitalize="off" style="width:100%; font-family:var(--font-mono); font-variant-ligatures:none; font-feature-settings:'liga' 0, 'calt' 0; font-size:0.8rem; padding:0.4rem 0.6rem;" placeholder="npm install && npm run build">
                   <div style="font-size:0.7rem; color:var(--text-muted); margin-top:0.25rem;">Executed automatically in target directory after git pull completes successfully.</div>
                 </div>
 
@@ -172,7 +172,7 @@ DesktopAppsController.prototype.launchGit = function (params = {}) {
                   <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
                     <div style="display:flex; align-items:center; gap:0.6rem;">
                       <span style="font-weight:700; font-size:0.95rem; color:var(--text-primary);">${d.name}</span>
-                      <span style="font-size:0.68rem; background:rgba(244,63,94,0.12); color:var(--c-rose); border:1px solid rgba(244,63,94,0.3); padding:0.1rem 0.45rem; border-radius:4px; font-weight:700; font-family:monospace;">${d.branch}</span>
+                      <span style="font-size:0.68rem; background:rgba(244,63,94,0.12); color:var(--c-rose); border:1px solid rgba(244,63,94,0.3); padding:0.1rem 0.45rem; border-radius:4px; font-weight:700; font-family:var(--font-mono);">${d.branch}</span>
                       <span style="font-size:0.65rem; padding:0.1rem 0.4rem; border-radius:3px; font-weight:700; ${d.last_status === 'success' ? 'background:rgba(16,185,129,0.15); color:var(--c-ok);' : d.last_status === 'failed' ? 'background:rgba(239,68,68,0.15); color:var(--c-bad);' : 'background:rgba(148,163,184,0.15); color:var(--text-muted);'}">
                         ${(d.last_status || 'PENDING').toUpperCase()}
                       </span>
@@ -197,9 +197,9 @@ DesktopAppsController.prototype.launchGit = function (params = {}) {
 
                   <!-- Details row -->
                   <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; font-size:0.75rem; color:var(--text-muted); background:rgba(var(--shade),0.2); padding:0.6rem 0.8rem; border-radius:6px;">
-                    <div>Directory: <code style="color:var(--text-secondary); font-family:monospace;">${d.target_path}</code></div>
-                    <div>Repository: <code style="color:var(--text-secondary); font-family:monospace;">${d.repo_url}</code></div>
-                    ${d.post_deploy_cmd ? `<div style="grid-column:1 / -1;">Post-Deploy: <code style="color:var(--sm-accent); font-family:monospace;">${d.post_deploy_cmd}</code></div>` : ''}
+                    <div>Directory: <code style="color:var(--text-secondary); font-family:var(--font-mono);">${d.target_path}</code></div>
+                    <div>Repository: <code style="color:var(--text-secondary); font-family:var(--font-mono);">${d.repo_url}</code></div>
+                    ${d.post_deploy_cmd ? `<div style="grid-column:1 / -1;">Post-Deploy: <code style="color:var(--sm-accent); font-family:var(--font-mono);">${d.post_deploy_cmd}</code></div>` : ''}
                     ${d.last_deployed_at ? `<div style="grid-column:1 / -1; font-size:0.7rem; color:var(--text-muted);">Last Deployed: ${d.last_deployed_at}</div>` : ''}
                   </div>
 
@@ -207,7 +207,7 @@ DesktopAppsController.prototype.launchGit = function (params = {}) {
                   <div style="display:flex; align-items:center; justify-content:space-between; background:color-mix(in srgb, var(--sm-accent) 6%, transparent); border:1px solid color-mix(in srgb, var(--sm-accent) 20%, transparent); border-radius:6px; padding:0.4rem 0.75rem;">
                     <div style="display:flex; align-items:center; gap:0.4rem; min-width:0; flex:1;">
                       <span style="font-size:0.7rem; font-weight:700; color:var(--sm-accent);">WEBHOOK:</span>
-                      <code style="font-size:0.72rem; color:var(--text-secondary); font-family:monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${window.location.origin}${d.webhook_url}</code>
+                      <code style="font-size:0.72rem; color:var(--text-secondary); font-family:var(--font-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${window.location.origin}${d.webhook_url}</code>
                     </div>
                     <button class="btn btn-secondary btn-xs btn-copy-hook" data-url="${window.location.origin}${d.webhook_url}" style="font-size:0.7rem; padding:0.15rem 0.45rem;">
                       Copy URL

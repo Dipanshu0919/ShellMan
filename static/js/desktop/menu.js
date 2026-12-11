@@ -364,8 +364,41 @@ class DesktopMenusController {
       { name: 'Minimize All', desc: 'Minimize all windows to desktop', action: () => WindowManager.minimizeAll(), badge: 'Action', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"></line></svg>' }
     ];
 
+    // Every app of the master registry (dock.js) shows up here, so a newly added app never has to be added by hand.
+    const idOf = (c) => ((String(c.action).match(/DesktopApps\.launch\('([a-z_0-9]+)'/) || [])[1]) || '';
+    const role = window.DesktopConfig ? window.DesktopConfig.userRole : 'admin';
+    const registry = (window.DesktopCustomizer && DesktopCustomizer.getAllApps) ? DesktopCustomizer.getAllApps() : (window.SHELLMAN_APPS || []);
+    const listed = new Set(availableCommands.map(idOf).filter(Boolean));
+    const extra = registry.filter(a => !listed.has(a.id)).map(a => ({
+      name: a.title, desc: a.desc || a.title, badge: 'App',
+      action: () => DesktopApps.launch(a.id),
+      icon: `<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;color:#fff;background:${a.gradient || 'var(--sm-accent)'}">${a.icon || ''}</span>`
+    }));
+    // Settings pages (the ones an account may open)
+    const gear = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>';
+    const tabs = [['admin', role === 'admin' ? 'Admin & Security' : 'My Account', 'Password, two-step sign-in and signed-in devices', true],
+      ['appearance', 'Appearance', 'Theme, fonts, wallpaper and display', true],
+      ['alerts', 'Health Alerts', 'Offline and resource threshold alerts', role === 'admin'],
+      ['backup', 'Backup & Export', 'Export or import settings and encrypted backups', role === 'admin'],
+      ['audit', 'Audit Log', 'Who signed in, changed settings or ran commands', role === 'admin'],
+      ['termlog', 'Terminal Recordings', 'Commands and output of every terminal session', role === 'admin'],
+      ['pwa', 'Desktop App (PWA)', 'Install ShellMan as a desktop app', true],
+      ['about', 'About ShellMan', 'Version and project information', true]]
+      .filter(t => t[3]).map(t => ({ name: t[1], desc: t[2], badge: 'Settings', icon: gear, action: () => DesktopApps.launch('settings', { tab: t[0] }) }));
+    const at = availableCommands.findIndex(c => c.name === 'System Settings');
+    availableCommands.splice(at < 0 ? availableCommands.length : at, 0, ...extra);
+    availableCommands.push(...tabs);
+    // a read-only account only gets the apps that just look; a member sees a lock on what its rules do not allow
+    const viewerOnly = window.DesktopCustomizer && DesktopCustomizer.isViewer && DesktopCustomizer.isViewer();
+    for (let i = availableCommands.length - 1; i >= 0; i--) {
+      const c = availableCommands[i], id = idOf(c);
+      if (!id || c.badge !== 'App') continue;
+      if (viewerOnly && !DesktopCustomizer.VIEWER_APPS.includes(id)) { availableCommands.splice(i, 1); continue; }
+      if (window.DesktopAccess && DesktopAccess.isLocked(id)) { c.badge = 'Locked'; c.desc = 'Locked on this server. Press Enter to request access. ' + c.desc; }
+    }
+
     const matchedCmds = availableCommands.filter(c => 
-      !qLower || c.name.toLowerCase().includes(qLower) || c.desc.toLowerCase().includes(qLower)
+      !qLower || c.name.toLowerCase().includes(qLower) || c.desc.toLowerCase().includes(qLower) || c.badge.toLowerCase().includes(qLower)
     );
 
     // 2. Servers Search
