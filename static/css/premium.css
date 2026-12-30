@@ -2307,5 +2307,74 @@ select.sm-sel-open { border-color: var(--sm-accent-line, var(--sm-accent)); }
 .fx-chips .fx-muted { font-size: .8rem; }
 .fx-check input { margin: 0; flex: 0 0 auto; }
 
+/* ── Server administration apps: Package Updates, SSL, SSH Users, Security, Disk Usage, Log Search ── */
+.fx-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; }
+.fx-stat { background: rgba(var(--panel-rgb), .65); border: 1px solid rgba(var(--wash), .08); border-radius: var(--radius-md); padding: .8rem 1rem; }
+.fx-stat b { display: block; font-size: 1.35rem; font-weight: 700; line-height: 1.2; }
+.fx-stat span { font-size: .74rem; color: var(--text-muted); }
+.fx-stat.bad b { color: var(--c-bad); } .fx-stat.warn b { color: var(--c-warn); } .fx-stat.ok b { color: var(--c-ok); }
+.fx-meter { height: 7px; border-radius: 4px; background: rgba(var(--wash), .1); overflow: hidden; }
+.fx-meter > i { display: block; height: 100%; background: var(--sm-accent); }
+.fx-meter.warn > i { background: var(--c-warn); } .fx-meter.bad > i { background: var(--c-bad); }
+.fx-tabs { display: flex; gap: .4rem; flex-wrap: wrap; }
+.fx-log { height: 360px; overflow: auto; padding: .7rem .9rem; font: .78rem/1.55 var(--font-mono, monospace); color: var(--text-secondary); background: rgba(0,0,0,.2); border: 1px solid rgba(var(--wash), .08); border-radius: var(--radius-sm); white-space: pre-wrap; word-break: break-all; }
+.fx-log mark { background: rgba(250, 204, 21, .28); color: inherit; border-radius: 2px; padding: 0 1px; }
+.fx-log .src { color: var(--sm-accent); }
+.fx-tree { position: relative; width: 100%; height: 380px; border-radius: var(--radius-sm); overflow: hidden; background: rgba(0,0,0,.18); border: 1px solid rgba(var(--wash), .08); }
+.fx-tile { position: absolute; box-sizing: border-box; overflow: hidden; padding: .35rem .5rem; border: 1px solid rgba(8, 12, 20, .55); font-size: .74rem; line-height: 1.3; color: #fff; cursor: default; }
+.fx-tile.dir { cursor: pointer; } .fx-tile.dir:hover { filter: brightness(1.18); }
+.fx-tile b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-tile span { opacity: .85; }
+.fx-crumbs { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; font-size: .8rem; color: var(--text-muted); }
+.fx-crumbs a { color: var(--sm-accent); cursor: pointer; }
+.fx-sel { height: 36px; min-height: 36px; font-size: .82rem; }
+
 /* Form controls take the surrounding font everywhere, so no app falls back to the browser's Arial / 13px default. */
 :where(button, input, select, textarea) { font-family: inherit; }
+
+/* Phone: wide tables scroll sideways inside their card, toolbars wrap, stat tiles stay two per row. */
+@media (max-width: 720px) {
+  .fx-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; }
+  .fx-table th, .fx-table td { padding: .6rem .75rem; }
+  .fx-stats { grid-template-columns: repeat(2, 1fr); }
+  .fx-tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .fx-log { max-height: 50dvh; }
+}
+
+/* System-app skin: the admin tools share the compact density of Services, Cron and Task Manager
+   (small buttons, tight tables, flat panels, same font sizes). */
+.fx-app.fx-sys { font-size: .78rem; line-height: 1.45; padding: .75rem; }
+.fx-sys .fx-root { gap: .65rem; }
+.fx-sys .fx-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: .7rem .85rem; }
+.fx-sys .fx-title { font-size: .82rem; font-weight: 600; margin-bottom: .3rem; gap: .6rem; }
+.fx-sys .fx-desc { font-size: .75rem; line-height: 1.5; }
+.fx-sys .fx-bar { gap: .4rem; margin-bottom: .6rem; }
+.fx-sys .fx-bar .form-control, .fx-sys .fx-field .form-control, .fx-sys .fx-sel { height: 30px; min-height: 30px; font-size: .75rem; padding: 0 .55rem; }
+.fx-sys .fx-bar .btn, .fx-sys .fx-row .btn, .fx-sys .fx-actions .btn, .fx-sys .fx-wrap .btn { height: 28px; min-height: 28px; padding: 0 .65rem; font-size: .72rem; }
+.fx-sys .fx-actions { gap: .35rem; }
+.fx-sys .fx-stats { gap: .5rem; }
+.fx-sys .fx-stat { background: var(--bg-surface); border-color: var(--border-subtle); border-radius: var(--radius-sm); padding: .5rem .7rem; }
+.fx-sys .fx-stat b { font-size: 1.05rem; }
+.fx-sys .fx-stat span { font-size: .7rem; }
+.fx-sys .fx-wrap { border-color: var(--border-subtle); border-radius: var(--radius-sm); }
+.fx-sys .fx-table { font-size: .75rem; }
+.fx-sys .fx-table th { padding: .4rem .65rem; font-size: .72rem; letter-spacing: 0; text-transform: none; font-weight: 600; background: var(--bg-system); position: sticky; top: 0; z-index: 1; }
+.fx-sys .fx-table td { padding: .35rem .65rem; border-top-color: rgba(var(--wash), .04); }
+.fx-sys .fx-tag { font-size: .62rem; padding: .12rem .5rem; border-radius: 999px; }
+.fx-sys .fx-mono, .fx-sys .fx-pre, .fx-sys .fx-log { font-size: .72rem; }
+.fx-sys .fx-chips, .fx-sys .fx-check, .fx-sys .fx-crumbs { font-size: .75rem; }
+.fx-sys .fx-chips { padding: .45rem .65rem; border-color: var(--border-subtle); }
+.fx-sys .fx-log { height: 300px; padding: .5rem .7rem; border-color: var(--border-subtle); }
+.fx-sys .fx-tree { height: 340px; border-color: var(--border-subtle); }
+.fx-sys .fx-empty { padding: 1.2rem .8rem; font-size: .75rem; }
+.fx-sys .fx-tile { font-size: .7rem; }
+.fx-sys .fx-kv { grid-template-columns: 210px 1fr; font-size: .75rem; margin: .5rem 0; }
+
+/* Panels never shrink to fit the window: the app scrolls instead, so the gaps and tile text stay intact. */
+.fx-root > * { flex-shrink: 0; }
+.fx-app.fx-sys { padding: 1rem; }
+.fx-sys .fx-root { gap: .85rem; }
+.fx-sys .fx-stat { min-height: 52px; }
+/* Wrapper blocks that hold several panels (lists, result areas) get the same gap as the app itself. */
+.fx-sys .fx-root > [id]:not(.fx-card):not(.fx-stats):not(.fx-wrap):not(.fx-tree):not(.fx-log) { display: flex; flex-direction: column; gap: .85rem; }
+.fx-sys .fx-root > [id] > * { flex-shrink: 0; }

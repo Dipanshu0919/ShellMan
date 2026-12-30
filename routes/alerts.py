@@ -1,3 +1,5 @@
+import re
+
 from flask import Blueprint, jsonify, request
 
 from models import db
@@ -100,6 +102,13 @@ def _rule_from(data, rule=None):
         raise ValueError('Percent thresholds must be between 1 and 100')
     if metric == 'load' and not (0 < threshold <= 1000):
         raise ValueError('Load threshold must be between 0 and 1000')
+    target = (data.get('target') or '').strip()
+    if metric == 'service':
+        if not re.match(r'^[A-Za-z0-9@:._-]{1,128}$', target):
+            raise ValueError('Enter the name of the service to watch, for example nginx or ssh.')
+        target = re.sub(r'\.service$', '', target)
+    else:
+        target = ''
     if not (0 <= duration <= 1440):
         raise ValueError('Duration must be 0-1440 minutes')
     if not (0 <= cooldown <= 10080):
@@ -113,7 +122,8 @@ def _rule_from(data, rule=None):
             raise ValueError('Server not found')
     rule.name = name or f"{alert_service.METRIC_LABELS.get(metric, metric)} alert"
     rule.metric, rule.severity, rule.server_id = metric, sev, sid
-    rule.threshold = 0 if metric == 'offline' else threshold
+    rule.target = target
+    rule.threshold = 0 if metric in ('offline', 'service') else threshold
     rule.duration_min, rule.cooldown_min = duration, cooldown
     rule.enabled = bool(data.get('enabled', True))
     return rule

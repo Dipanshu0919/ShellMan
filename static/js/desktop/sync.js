@@ -51,6 +51,13 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
             <!-- Left Config Pane -->
             <div style="width:420px; min-width:360px; border-right:1px solid var(--border-subtle); padding:1rem; overflow-y:auto; display:flex; flex-direction:column; gap:0.85rem; background:rgba(var(--shade),0.15);">
               
+              <!-- Saved setups: remember folders, options and patterns -->
+              <div style="display:flex; align-items:center; gap:0.4rem;">
+                <select id="syncSetupSel_${syncWinId}" class="form-control" style="flex:1; min-width:0; font-size:0.78rem; padding:0.3rem 0.5rem;" title="Saved setups for this server"></select>
+                <button type="button" class="btn btn-secondary btn-xs" id="btnSetupSave_${syncWinId}" style="padding:0.3rem 0.6rem;" title="Save the current folders, options and patterns under a name">Save setup</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="btnSetupDel_${syncWinId}" style="padding:0.3rem 0.6rem;" title="Delete the selected setup" disabled>Delete</button>
+              </div>
+
               <!-- MODE 1: LOCAL <-> REMOTE CONTAINER -->
               <div id="paneLocalRemote_${syncWinId}" style="display:flex; flex-direction:column; gap:0.85rem;">
                 <!-- Direction Toggle -->
@@ -110,7 +117,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
                   <div style="display:flex; gap:0.25rem; flex-wrap:wrap;">
                     <span style="font-size:0.68rem; color:var(--text-muted); align-self:center; margin-right:2px;">Quick:</span>
                     <button type="button" class="btn btn-secondary btn-xs preset-remote" data-val="/home/">/home/</button>
-                    <button type="button" class="btn btn-secondary btn-xs preset-remote" data-val="/var/www/">/var/www/</button>
+                    <button type="button" class="btn btn-secondary btn-xs preset-remote" data-val="/tmp/">/tmp/</button>
                     <button type="button" class="btn btn-secondary btn-xs preset-remote" data-val="/opt/">/opt/</button>
                     <button type="button" class="btn btn-secondary btn-xs preset-remote" data-val="/etc/">/etc/</button>
                   </div>
@@ -137,7 +144,7 @@ DesktopAppsController.prototype.launchSync = function (params = {}) {
                   <div style="display:flex; gap:0.25rem; flex-wrap:wrap;">
                     <span style="font-size:0.68rem; color:var(--text-muted); align-self:center; margin-right:2px;">Quick:</span>
                     <button type="button" class="btn btn-secondary btn-xs preset-server-src" data-val="/home/">/home/</button>
-                    <button type="button" class="btn btn-secondary btn-xs preset-server-src" data-val="/var/www/">/var/www/</button>
+                    <button type="button" class="btn btn-secondary btn-xs preset-server-src" data-val="/tmp/">/tmp/</button>
                     <button type="button" class="btn btn-secondary btn-xs preset-server-src" data-val="/opt/">/opt/</button>
                     <button type="button" class="btn btn-secondary btn-xs preset-server-src" data-val="/etc/nginx/">/etc/nginx/</button>
                   </div>
@@ -452,6 +459,116 @@ Ready. Choose your sync mode and folders on the left, then click "Preview Change
           }
         };
 
+        // ---- Saved setups (stored in the ShellMan database, per user and server) ----
+        // "Last used" is stored automatically on Preview / Sync Now; named setups are saved by the user.
+        const setupUrl = `/api/servers/${this.serverId}/sync/setups`;
+        const setupApi = async (method, url, body) => {
+          try {
+            const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+            return await r.json();
+          } catch (_) { return { success: false }; }
+        };
+        let store = { last: null, named: {} };
+        const mine = () => store;
+        const setupSel = bodyEl.querySelector(`#syncSetupSel_${syncWinId}`);
+        const setupSaveBtn = bodyEl.querySelector(`#btnSetupSave_${syncWinId}`);
+        const setupDelBtn = bodyEl.querySelector(`#btnSetupDel_${syncWinId}`);
+
+        const getState = () => ({
+          mode: currentMode,
+          direction: currentDirection,
+          local_path: localPathInp.value.trim(),
+          remote_path: remotePathInp.value.trim(),
+          src_path: serverSrcInp.value.trim(),
+          dst_path: serverDstInp.value.trim(),
+          archive: chkArch.checked,
+          compress: chkComp.checked,
+          gitignore: chkGitignore ? chkGitignore.checked : false,
+          delete: chkDel.checked,
+          excludes: exclInp.value
+        });
+        const applyState = (v) => {
+          if (!v) return;
+          switchMode(v.mode === 'server_server' ? 'server_server' : 'local_remote');
+          setDirection(v.direction === 'pull' ? 'pull' : 'push');
+          if (v.local_path != null) localPathInp.value = v.local_path;
+          if (v.remote_path != null) remotePathInp.value = v.remote_path;
+          if (v.src_path != null) serverSrcInp.value = v.src_path;
+          if (v.dst_path != null) serverDstInp.value = v.dst_path;
+          chkArch.checked = v.archive !== false;
+          chkComp.checked = v.compress !== false;
+          if (chkGitignore) chkGitignore.checked = !!v.gitignore;
+          chkDel.checked = !!v.delete;
+          if (v.excludes != null) exclInp.value = v.excludes;
+        };
+        const describe = (v) => v.mode === 'server_server'
+          ? `${v.src_path} \u2192 ${v.dst_path}`
+          : (v.direction === 'pull' ? `${v.remote_path} \u2192 ${v.local_path}` : `${v.local_path} \u2192 ${v.remote_path}`);
+        const refreshSetups = (select) => {
+          const m = mine();
+          setupSel.innerHTML = '';
+          const add = (val, text) => { const o = document.createElement('option'); o.value = val; o.textContent = text; setupSel.appendChild(o); };
+          add('', 'Saved setups...');
+          if (m.last) add('__last', 'Last used: ' + describe(m.last));
+          Object.keys(m.named).sort().forEach(n => add('n:' + n, n + ' \u2014 ' + describe(m.named[n])));
+          setupSel.value = select || '';
+          setupDelBtn.disabled = !(setupSel.value || '').startsWith('n:');
+        };
+        const rememberLast = () => { store.last = getState(); setupApi('PUT', setupUrl, { name: '', state: store.last }); refreshSetups(setupSel.value); };
+
+        setupSel.onchange = () => {
+          const m = mine();
+          const v = setupSel.value === '__last' ? m.last : (setupSel.value.startsWith('n:') ? m.named[setupSel.value.slice(2)] : null);
+          if (v) applyState(v);
+          setupDelBtn.disabled = !setupSel.value.startsWith('n:');
+        };
+        setupSaveBtn.onclick = async () => {
+          const name = await DesktopModal.prompt({
+            title: 'Save Setup',
+            message: 'Name this setup (for example the project name). It stores the folders, options and ignore patterns.',
+            placeholder: 'my-project'
+          });
+          if (!name || !name.trim()) return;
+          const state = getState();
+          const r = await setupApi('PUT', setupUrl, { name: name.trim(), state });
+          if (!r.success) { if (window.showToast) window.showToast(r.error || 'Could not save the setup.', 'error'); return; }
+          store.named[name.trim()] = state;
+          refreshSetups('n:' + name.trim());
+          if (window.showToast) window.showToast('Setup saved.', 'success');
+        };
+        setupDelBtn.onclick = async () => {
+          if (!setupSel.value.startsWith('n:')) return;
+          const name = setupSel.value.slice(2);
+          const ok = await DesktopModal.confirm({ title: 'Delete Setup', message: `Delete the saved setup "${name}"?`, confirmText: 'Delete', isDanger: true });
+          if (!ok) return;
+          const r = await setupApi('DELETE', `${setupUrl}?name=${encodeURIComponent(name)}`);
+          if (!r.success) { if (window.showToast) window.showToast(r.error || 'Could not delete the setup.', 'error'); return; }
+          delete store.named[name];
+          refreshSetups('');
+        };
+        // Reopen with what was used last time, unless the app was launched with explicit folders.
+        const launchedWithPaths = !!(params.local_path || params.remote_path || params.src || params.dst);
+        refreshSetups('');
+        (async () => {
+          const r = await setupApi('GET', setupUrl);
+          if (r.success) store = { last: r.last || null, named: r.named || {} };
+          // Setups saved by the earlier browser-only version are moved into the database once.
+          try {
+            const old = JSON.parse(localStorage.getItem('shellman_sync_setups') || 'null');
+            const mineOld = old && old[this.serverId];
+            if (r.success && mineOld) {
+              if (!store.last && mineOld.last) { store.last = mineOld.last; await setupApi('PUT', setupUrl, { name: '', state: mineOld.last }); }
+              for (const n of Object.keys(mineOld.named || {})) {
+                if (!store.named[n]) { store.named[n] = mineOld.named[n]; await setupApi('PUT', setupUrl, { name: n, state: mineOld.named[n] }); }
+              }
+              delete old[this.serverId];
+              if (Object.keys(old).length) localStorage.setItem('shellman_sync_setups', JSON.stringify(old)); else localStorage.removeItem('shellman_sync_setups');
+            }
+          } catch (_) {}
+          if (!launchedWithPaths) applyState(store.last);
+          refreshSetups('');
+        })();
+
         // Dry Run Preview
         dryBtn.onclick = async () => {
           const payload = buildPayload();
@@ -479,6 +596,7 @@ Ready. Choose your sync mode and folders on the left, then click "Preview Change
             ? (payload.direction === 'push' ? `[Local: ${payload.local_path}] -> [Remote: ${payload.remote_path}]` : `[Remote: ${payload.remote_path}] -> [Local: ${payload.local_path}]`)
             : `[Server: ${payload.src_path}] -> [Server: ${payload.dst_path}]`;
 
+          rememberLast();
           logArea.textContent = `[Rsync Preview] Analyzing ${targetDesc}...\n`;
 
           try {
@@ -550,6 +668,7 @@ Ready. Choose your sync mode and folders on the left, then click "Preview Change
             }
           }
 
+          rememberLast();
           const desc = payload.sync_mode === 'local_remote'
             ? (payload.direction === 'push' ? `Local "${payload.local_path}" -> Server "${payload.remote_path}"` : `Server "${payload.remote_path}" -> Local "${payload.local_path}"`)
             : `Server "${payload.src_path}" -> Server "${payload.dst_path}"`;
@@ -574,34 +693,104 @@ Ready. Choose your sync mode and folders on the left, then click "Preview Change
           badge.style.color = 'var(--c-warn)';
           logArea.textContent = `[Live Rsync Transfer Started]\n${desc}\nExecuting rsync...\n`;
 
+          // Progress bar + Stop button live above the log while a job runs.
+          let bar = bodyEl.querySelector(`#syncBar_${syncWinId}`);
+          if (!bar) {
+            bar = document.createElement('div');
+            bar.id = `syncBar_${syncWinId}`;
+            bar.style.cssText = 'padding:8px 14px;border-bottom:1px solid var(--sm-border,rgba(255,255,255,.08));display:flex;align-items:center;gap:10px;';
+            bar.innerHTML = `
+              <div style="flex:1;min-width:0;">
+                <div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;"><div class="sync-fill" style="height:100%;width:0%;background:var(--sm-accent);transition:width .3s;"></div></div>
+                <div class="sync-stat" style="margin-top:4px;font-size:.75rem;color:var(--text-secondary);font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Starting...</div>
+              </div>
+              <button class="sync-stop" style="padding:4px 10px;border-radius:6px;border:1px solid var(--c-bad);background:transparent;color:var(--c-bad);font-size:.78rem;cursor:pointer;">Stop</button>`;
+            logArea.parentNode.insertBefore(bar, logArea);
+          }
+          const fill = bar.querySelector('.sync-fill');
+          const stat = bar.querySelector('.sync-stat');
+          const stopBtn = bar.querySelector('.sync-stop');
+          bar.style.display = 'flex';
+          fill.style.width = '0%';
+          stat.textContent = 'Starting...';
+          stopBtn.disabled = false;
+          stopBtn.textContent = 'Stop';
+
+          const fxT = (ph) => { if (window.ShellmanFX) window.ShellmanFX.transfer(this.serverId, 'rsync', payload.direction === 'pull' ? 'in' : 'out', ph); };
+          let jobId = null;
           try {
-            const fxT = (ph) => { if (window.ShellmanFX) window.ShellmanFX.transfer(this.serverId, 'rsync', payload.direction === 'pull' ? 'in' : 'out', ph); };
             fxT('start');
             const resp = await fetch(`/api/servers/${this.serverId}/sync/execute`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(payload)
             });
-            const res = await resp.json();
+            const started = await resp.json();
+            if (!started.success) throw new Error(started.error || 'Could not start the transfer.');
+            jobId = started.job_id;
+            stopBtn.onclick = async () => {
+              stopBtn.disabled = true;
+              stopBtn.textContent = 'Stopping...';
+              try { await fetch(`/api/sync/jobs/${jobId}/cancel`, { method: 'POST' }); } catch (_) {}
+            };
+
+            logArea.textContent = `[Live Rsync Transfer Started]\n${desc}\n\n`;
+            let offset = 0, res = null, fails = 0;
+            while (true) {
+              await new Promise(r => setTimeout(r, 700));
+              try {
+                const pr = await fetch(`/api/sync/jobs/${jobId}?offset=${offset}`);
+                if (pr.status === 404) throw new Error('Transfer job was lost (server restarted?).');
+                res = await pr.json();
+                fails = 0;
+              } catch (e) {
+                if (String(e.message || e).includes('job was lost') || ++fails > 10) throw e;
+                continue;
+              }
+              if (res.output) {
+                const atBottom = logArea.scrollTop + logArea.clientHeight >= logArea.scrollHeight - 40;
+                logArea.textContent += res.output;
+                if (atBottom) logArea.scrollTop = logArea.scrollHeight;
+              }
+              offset = res.offset;
+              // "  1,234,567  45%  1.20MB/s  0:00:03 (xfr#3, to-chk=10/20)"
+              const m = /([\d,]+)\s+(\d+)%\s+(\S+)\s+(\d+:\d+:\d+)/.exec(res.progress || '');
+              if (m) {
+                fill.style.width = m[2] + '%';
+                stat.textContent = `${m[2]}%  ·  ${m[3]}  ·  ${m[4]}  ·  ${m[1]} bytes`;
+              } else if (!res.done) {
+                stat.textContent = `Working... ${res.elapsed}s`;
+              }
+              if (res.done) break;
+            }
             fxT('end');
-            if (res.success) {
+            bar.style.display = 'none';
+            const tail = `\nCommand: ${res.command}`;
+            if (res.cancelled) {
+              badge.textContent = 'STOPPED';
+              badge.style.background = 'rgba(245,158,11,0.15)';
+              badge.style.color = 'var(--c-warn)';
+              logArea.textContent += `\n[Transfer stopped by user]${tail}`;
+            } else if (res.exit_code === 0) {
               badge.textContent = 'SUCCESS';
               badge.style.background = 'rgba(16,185,129,0.15)';
               badge.style.color = 'var(--c-ok)';
-              logArea.textContent = `[Live Sync Completed Successfully]\nCommand: ${res.command}\n\n${res.raw_output}`;
+              logArea.textContent += `\n[Live Sync Completed Successfully]${tail}`;
               if (window.showToast) window.showToast('Rsync transfer completed successfully!', 'success');
             } else {
               badge.textContent = 'FAILED';
               badge.style.background = 'rgba(239,68,68,0.15)';
               badge.style.color = 'var(--c-bad)';
-              logArea.textContent = `[Live Sync Failed - Exit Code ${res.exit_code}]\n\n${res.raw_output || res.error || 'Transfer failed.'}`;
+              logArea.textContent += `\n[Live Sync Failed - Exit Code ${res.exit_code}] ${res.error || ''}${tail}`;
             }
+            logArea.scrollTop = logArea.scrollHeight;
           } catch (e) {
+            bar.style.display = 'none';
             badge.textContent = 'FAILED';
             badge.style.background = 'rgba(239,68,68,0.15)';
             badge.style.color = 'var(--c-bad)';
             if (window.ShellmanFX) window.ShellmanFX.transfer(this.serverId, 'rsync', 'out', 'end');
-            logArea.textContent = `Network error during live sync: ${e}`;
+            logArea.textContent += `\nSync error: ${e.message || e}`;
           } finally {
             execBtn.disabled = false;
             execBtn.innerHTML = `

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from models import db
 from models.server import encrypt_value, decrypt_value
 
-METRICS = ('cpu', 'mem', 'disk', 'swap', 'load', 'offline')
+METRICS = ('cpu', 'mem', 'disk', 'swap', 'load', 'offline', 'service')
 SEVERITIES = ('warning', 'critical')
 CHANNEL_KINDS = ('telegram', 'slack', 'discord', 'webhook', 'email')
 
@@ -27,17 +27,18 @@ class AlertRule(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
     server_id = db.Column(db.Integer, db.ForeignKey('servers.id', ondelete='CASCADE'), nullable=True)  # null = every server
-    metric = db.Column(db.String(20), nullable=False)          # cpu | mem | disk | swap | load | offline
+    metric = db.Column(db.String(20), nullable=False)          # cpu | mem | disk | swap | load | offline | service
     threshold = db.Column(db.Float, default=90.0, nullable=False)   # percent (load: 1-min load average)
     duration_min = db.Column(db.Integer, default=5, nullable=False)   # must stay above this long before firing
     cooldown_min = db.Column(db.Integer, default=60, nullable=False)  # re-notify while still firing (0 = never)
     severity = db.Column(db.String(10), default='warning', nullable=False)
     enabled = db.Column(db.Boolean, default=True, nullable=False)
+    target = db.Column(db.String(255), default='')               # service: the systemd unit to watch
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     def to_dict(self):
         return {
-            'id': self.id, 'name': self.name, 'server_id': self.server_id, 'metric': self.metric,
+            'id': self.id, 'name': self.name, 'target': self.target or '', 'server_id': self.server_id, 'metric': self.metric,
             'threshold': self.threshold, 'duration_min': self.duration_min, 'cooldown_min': self.cooldown_min,
             'severity': self.severity, 'enabled': bool(self.enabled), 'created_at': _utc(self.created_at),
         }

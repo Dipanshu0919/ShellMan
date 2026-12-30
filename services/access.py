@@ -15,9 +15,10 @@ from models.team_access import AccessGrant, Team, TeamMember
 
 # apps that can be granted per server (ids are the desktop app ids in static/js/desktop/dock.js)
 GRANTABLE = ['overview', 'terminal', 'files', 'code', 'media', 'docker', 'database', 'mail', 'firewall', 'ssh_diag', 'processes',
-             'services', 'logs', 'hardware', 'network', 'nginx', 'apache', 'sync', 'cron', 'git', 'ports', 'privateapp']
+             'services', 'logs', 'hardware', 'network', 'nginx', 'apache', 'sync', 'cron', 'git', 'ports', 'privateapp',
+             'packages', 'security', 'diskusage', 'logsearch']
 # apps only an administrator can use: they act on the whole installation, not on one server
-ADMIN_ONLY = ['domains', 'fleet', 'teamaccess']
+ADMIN_ONLY = ['domains', 'fleet', 'teamaccess', 'sshusers']
 # apps every member can open (they only touch their own account, or only what the rules already allow)
 ALWAYS_OPEN = ['settings', 'projects', 'jobs', 'runbooks', 'scratchpad']
 
@@ -25,7 +26,8 @@ ALWAYS_OPEN = ['settings', 'projects', 'jobs', 'runbooks', 'scratchpad']
 _PREFIX = {
     'files': {'files', 'code'}, 'workspace': {'code'}, 'docker': {'docker'}, 'database': {'database'}, 'mail': {'mail'},
     'firewall': {'firewall'}, 'ssh': {'ssh_diag'}, 'processes': {'processes'}, 'services': {'services'}, 'logs': {'logs'},
-    'network': {'network'}, 'ports': {'ports'}, 'tunnels': {'privateapp'}, 'nginx': {'nginx'}, 'apache': {'apache'}, 'sync': {'sync'}, 'cron': {'cron'}, 'git': {'git'},
+    'network': {'network'}, 'ports': {'ports'}, 'tunnels': {'privateapp'}, 'packages': {'packages'},
+    'security': {'security'}, 'diskusage': {'diskusage'}, 'logsearch': {'logsearch'}, 'nginx': {'nginx'}, 'apache': {'apache'}, 'sync': {'sync'}, 'cron': {'cron'}, 'git': {'git'},
 }
 _FILES_READ = {'list', 'read', 'view', 'stat', 'download', 'search'}      # what the Media Player may do with files
 # any rule on the server lets the dashboard widgets read these

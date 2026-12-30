@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import os
+import shlex
 import socket
 import ssl
 import threading
@@ -30,12 +31,14 @@ from urllib.parse import urlparse
 from models import db
 from models.alert import AlertRule, AlertEvent, AlertChannel, METRICS
 from models.server import Server
+from services.ssh_manager import ssh_manager
 
 logger = logging.getLogger('shellman.alerts')
 
 METRIC_LABELS = {
     'cpu': 'CPU usage', 'mem': 'Memory usage', 'disk': 'Disk usage', 'swap': 'Swap usage',
     'load': 'Load average (1 min)', 'offline': 'Server unreachable', 'quota': 'Time budget',
+    'service': 'Service not running',
 }
 
 # Recommended starting rules (offered by the "Add recommended rules" button, never added on their own).
@@ -180,8 +183,8 @@ def format_message(ev: AlertEvent, state: str):
 
 
 def _fmt(metric, value):
-    if metric == 'offline' or value is None:
-        return 'unreachable' if metric == 'offline' else 'n/a'
+    if metric in ('offline', 'service') or value is None:
+        return {'offline': 'unreachable', 'service': 'not running'}.get(metric, 'n/a')
     return f"{value:g}" if metric == 'load' else f"{value:g}%"
 
 
@@ -218,6 +221,7 @@ class AlertEngine:
         self.last_tick = None
         self.last_error = ''
         self._state = {}          # (rule_id, server_id) -> dict(breach, ok, firing, event_id, last_notified)
+        self._notes = {}          # (rule_id, server_id) -> message for service rules
         self._lock_fd = None
         self._wake = threading.Event()
 
@@ -378,6 +382,10 @@ class AlertEngine:
 
         if rule.metric == 'offline':
             breached, value = offline, None
+        elif rule.metric == 'service':
+            if offline:
+                return
+            breached, value, self._notes[key] = self._service_down(rule, server)
         else:
             if offline:
                 return            # cannot judge a metric without data; the offline rule covers this
@@ -398,7 +406,23 @@ class AlertEngine:
                 if st['ok'] >= 2:        # two clean checks in a row, so a flapping value does not spam
                     self._resolve(rule, server, st)
 
+    def _service_down(self, rule, server):
+        """(breached, value, message) for a 'service not running' rule: asks systemd on the server."""
+        unit = (rule.target or '').strip()
+        if not unit:
+            return False, None, ''
+        try:
+            code, out, _e = ssh_manager.execute(server, f"systemctl is-active {shlex.quote(unit)}", timeout=15, use_lock=False)
+        except Exception as e:     # noqa: BLE001
+            return False, None, f'Could not check {unit}: {e}'
+        state = (out or '').strip().splitlines()[0] if (out or '').strip() else 'unknown'
+        if state == 'active':
+            return False, None, ''
+        return True, None, f"Service {unit} on {server.name} is not running (state: {state})."
+
     def _message(self, rule, server, value):
+        if rule.metric == 'service':
+            return self._notes.get((rule.id, server.id)) or METRIC_LABELS.get(rule.metric, rule.metric)
         label = METRIC_LABELS.get(rule.metric, rule.metric)
         if rule.metric == 'offline':
             return f"{server.name} has not answered SSH checks" + (f" for {rule.duration_min} min." if rule.duration_min else ".")

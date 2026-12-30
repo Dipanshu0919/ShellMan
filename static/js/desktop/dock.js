@@ -4,6 +4,31 @@
  */
 
 window.SHELLMAN_APPS = [
+  { id: 'packages', title: 'Package Updates', shortTitle: 'Updates', category: 'system',
+    desc: 'Pending apt and dnf updates with security updates flagged. Update everything, only security fixes, or a selection, with live output.',
+    gradient: 'linear-gradient(145deg,#0284c7,#0369a1)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'sshusers', title: 'Users & SSH Keys', shortTitle: 'SSH Users', category: 'security',
+    desc: 'Login accounts on the server and their authorized SSH keys. Add or remove keys, disable an account, create a user. Administrators only.',
+    gradient: 'linear-gradient(145deg,#7c3aed,#5b21b6)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.2"/><path d="M2.5 20c0-3 2.5-5.5 5.5-5.5M12 14l8-8m-3 3 2 2m-5 1 2 2"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'security', title: 'Security', shortTitle: 'Security', category: 'security',
+    desc: 'Failed and successful SSH logins, the addresses and user names being tried, and SSH settings worth a look.',
+    gradient: 'linear-gradient(145deg,#dc2626,#991b1b)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M12 8v5M12 16h.01"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'diskusage', title: 'Disk Usage', shortTitle: 'Disk Usage', category: 'system',
+    desc: 'See which folders and files use the space, as a treemap you can click into (like ncdu).',
+    gradient: 'linear-gradient(145deg,#d97706,#b45309)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h10M13 3v18M13 14h8"/></svg>',
+    defaultDock: false, defaultDesktop: true },
+  { id: 'logsearch', title: 'Log Search', shortTitle: 'Log Search', category: 'system',
+    desc: 'Search several log files and services at once with text or a regular expression, or follow them live.',
+    gradient: 'linear-gradient(145deg,#2563eb,#1d4ed8)',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5"/></svg>',
+    defaultDock: false, defaultDesktop: true },
   { id: 'ports', title: 'Port → App', shortTitle: 'Port → App', category: 'system',
     desc: 'Search a port: which process, Docker container or systemd service holds it, with shortcuts to its logs and service. Server and this computer.',
     gradient: 'linear-gradient(145deg,#0369a1,#075985)',
@@ -305,7 +330,7 @@ const DesktopCustomizer = {
   // A read-only account only gets the apps that just look.
   VIEWER_APPS: ['overview', 'processes', 'services', 'logs', 'hardware', 'network', 'docker', 'fleet', 'settings'],
   // Apps added after a person saved their own layout are appended once, so they do not stay invisible.
-  NEW_APPS: ['fleet', 'jobs', 'teamaccess', 'ports', 'privateapp', 'runbooks', 'scratchpad'],
+  NEW_APPS: ['fleet', 'jobs', 'teamaccess', 'ports', 'privateapp', 'runbooks', 'scratchpad', 'packages', 'sshusers', 'security', 'diskusage', 'logsearch'],
 
   isViewer() {
     return !!(window.DesktopConfig && window.DesktopConfig.userRole === 'viewer');

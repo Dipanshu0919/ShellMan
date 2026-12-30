@@ -291,8 +291,9 @@ Some hosts (cPanel, StackCP/Serverbyt "SSH Access") only accept a public key. In
 - **Interactive Directory Browser (Local & Remote)**: Built-in modal directory picker supporting both remote server SFTP and local workstation filesystems with breadcrumb navigation, double-click traversal, quick presets (`~/`, `~/Projects`, `~/Documents`, `/var/www/`, `/opt/`, `/etc/`), and real-time directory creation (`+ New Folder`).
 - **Safe Dry-Run Preview (`-n`)**: Evaluates transfer operations beforehand, presenting the exact files to be synchronized, total files count, and byte statistics before applying changes.
 - **Flexible Options**: Toggle Archive mode (`-a`), network stream compression (`-z`, off by default because it is slower on fast links), and exact mirror deletion (`--delete`).
+- **Saved Setups**: ShellMan remembers the last folders, direction, options and ignore patterns you used for each server, and fills them in the next time you open File Sync. **Save setup** stores the current values under a name (for example a project name); pick it from the list at the top to load it again, and **Delete** removes it. Setups are stored in the ShellMan database (table `sync_setups`), per account and server, so they follow you to any browser or device. The last-used setup is only saved when you click Preview Changes or Sync Now. Setups saved earlier in the browser are moved into the database the first time File Sync opens. Routes: `GET`, `PUT` and `DELETE /api/servers/<id>/sync/setups`.
 - **Exclude Pattern Filters**: Ignore build artifacts and cache folders (`.git`, `node_modules`, `__pycache__`, `*.tmp`, `.DS_Store`).
-- **Live Output Stream**: Formatted terminal output pane with status badges (`IDLE`, `ANALYZING`, `PREVIEW OK`, `SYNCING`, `SUCCESS`, `FAILED`) and exit code tracking.
+- **Live Output Stream**: Formatted terminal output pane with status badges (`IDLE`, `ANALYZING`, `PREVIEW OK`, `SYNCING`, `SUCCESS`, `STOPPED`, `FAILED`) and exit code tracking. A live transfer runs as a background job: the log fills in while it runs, a progress bar shows percent, speed and elapsed time (from rsync `--info=progress2`), and a **Stop** button ends the transfer. There is no time limit on a live transfer. The preview (dry run) still has a 30 second limit.
 
 ---
 
@@ -694,7 +695,7 @@ Reach an app that listens only on `localhost` of a server (a dev app on port 300
 An administrator defines buttons such as **Restart staging app**. A runbook is a name, a server, a command, a description, a time limit and an optional "Run it?" confirmation.
 
 - **Who may run it.** The administrator ticks individual members and/or teams per runbook. They run it without Terminal access. They see the name and description, not the command.
-- **Execution.** The command runs on the server with the SSH login ShellMan uses for that server. One run per runbook at a time (a second press is refused). Output is kept up to 20,000 characters. Every run is stored with user, time, exit code and output (**History**) and written to the Audit Log.
+- **Execution.** The command runs on the server with the SSH login ShellMan uses for that server. One run per runbook at a time (a second press is refused). Output is kept up to 20,000 characters. Every run is stored with user, time, exit code and output (**History**) and written to the Audit Log. Deleting a runbook also deletes its history; the Audit Log keeps the record.
 - Disabled runbooks cannot be run. Deleting a member, team or server removes the grants and runbooks.
 
 ## 47. Terminal Scratchpad
@@ -704,3 +705,53 @@ Save terminal commands with a note. Share with nobody, with chosen members and t
 - **Paste into terminal** puts the command at the prompt of the reader's own terminal and does **not** press Enter. The reader reviews it and runs it. Commands with several lines ask first, because some shells run each line on paste.
 - A shared command can be copied to your own list (**Save a copy**). The owner edits or deletes; an administrator can delete any.
 - Do not save passwords or keys: everyone you share with can read the command. Limit 300 commands per person.
+
+---
+
+## 48. Package Updates
+Shows pending `apt`, `dnf` or `yum` updates for a node, with security updates marked.
+
+- **Check for updates** refreshes the package lists. **Update security only**, **Update selected** and **Update all** run as a background job with a live log. One job runs per node at a time and can be stopped.
+- Updates need root or passwordless `sudo` for the SSH user. Without it, the app says so and changes nothing.
+- The window also shows whether a reboot is required and which packages are held back.
+
+---
+
+## 49. Users & SSH Keys
+Administrator only. Not grantable to members.
+
+- Lists login accounts on the node with groups, sudo status, last login and every key in `authorized_keys` with its SHA256 fingerprint.
+- Add or remove a key, create a user (optionally with sudo and a first key), and disable or enable an account.
+- Safety rules: ShellMan will not disable the account it connects with, will not disable root, and will not remove the last key of the account it uses for key login.
+- Changing other users needs root or passwordless `sudo`.
+
+---
+
+## 50. Security
+- Failed and successful SSH logins for the last 1 hour to 7 days, most active addresses and user names tried.
+- Key `sshd` settings such as root login and password login, with hints when one is unsafe.
+- Reading logs may need root or `sudo`; the window tells you when it is missing.
+- fail2ban and the firewall are in the Firewall app. Listening ports are in Task Manager and Port → App.
+
+---
+
+## 51. Disk Usage
+A treemap of folder sizes (like `ncdu`). Click a tile to go deeper, use the breadcrumbs or **Up one level** to go back. Shows the free space of the disk that holds the folder. Scans stay on one filesystem. Scanning `/` can be slow.
+
+---
+
+## 52. Log Search
+- **Search** one to eight log files and systemd units at once with plain text or a regular expression, ignore case, inverted match, context lines and a time window for the journal. Matches are highlighted.
+- **Follow live** tails the selected sources together, with pause, "only matching" and clear. The live view stops when the window is closed.
+- Files that need root are read through `sudo` when it is available.
+
+---
+
+## 53. Phone Layout
+On a screen narrower than 720 px, every window opens full screen with one close button, the dock becomes a bottom bar, and widgets scroll sideways. Wide tables scroll inside their card. Meant for checking alerts and doing small fixes from a phone.
+
+---
+
+## Access and alert notes for sections 48 to 52
+- Members need a grant (Team Access) for Package Updates, Security, Disk Usage and Log Search on each node. Users & SSH Keys is administrator only. Viewers see none of these apps.
+- Alert rules now also support **Service down** (a systemd unit name, stored in `alert_rules.target`).

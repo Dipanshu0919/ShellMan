@@ -33,5 +33,46 @@
   };
   const confirm = (o) => window.DesktopModal ? DesktopModal.confirm(o) : Promise.resolve(window.confirm(o.message || o.title));
   const isAdmin = () => !!(window.DesktopConfig && window.DesktopConfig.userRole === 'admin');
-  window.SMUI = { esc, api, toast, when, ago, copy, confirm, isAdmin };
+  // Follow a background job (Package Updates, SSL renew, live logs): calls onOutput(text) as it arrives and onDone(result) once.
+  const pollJob = (base, id, hooks) => {
+    let off = 0, stopped = false, fails = 0;
+    (async () => {
+      while (!stopped) {
+        await new Promise((r) => setTimeout(r, 700));
+        if (stopped) return;
+        const r = await api(`${base}/job/${id}?offset=${off}`);
+        if (stopped) return;
+        if (!r.success && r.output === undefined) {
+          if (++fails > 8) { hooks.onDone && hooks.onDone({ exit_code: -1, error: r.error || 'Lost the job.' }); return; }
+          continue;
+        }
+        fails = 0;
+        if (r.output) hooks.onOutput && hooks.onOutput(r.output);
+        off = r.offset;
+        if (r.done) { stopped = true; hooks.onDone && hooks.onDone(r); return; }
+      }
+    })();
+    return { stop: () => { stopped = true; }, cancel: () => api(`${base}/job/${id}/cancel`, 'POST', {}) };
+  };
+  const bytes = (n) => {
+    if (n == null) return '';
+    const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; n = Number(n);
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : 1)) + ' ' + u[i];
+  };
+  // Results of the admin tools are kept (memory + localStorage) so reopening a window never re-runs a scan on the server.
+  const mem = {};
+  const cache = {
+    get(key) {
+      if (mem[key]) return mem[key];
+      try { const v = JSON.parse(localStorage.getItem('shellman_cache:' + key) || 'null'); if (v && v.t) { mem[key] = v; return v; } } catch (_) {}
+      return null;
+    },
+    set(key, v) {
+      const o = { t: Date.now(), v }; mem[key] = o;
+      try { const s = JSON.stringify(o); if (s.length < 1500000) localStorage.setItem('shellman_cache:' + key, s); } catch (_) {}
+    },
+    stamp(o) { return o ? 'Last checked ' + new Date(o.t).toLocaleString() : ''; }
+  };
+  window.SMUI = { esc, api, toast, when, ago, copy, confirm, isAdmin, pollJob, bytes, cache };
 })();

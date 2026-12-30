@@ -25,7 +25,7 @@
     return Math.floor(s / 86400) + ' d ago';
   };
   const when = (iso) => iso ? new Date(iso).toLocaleString() : '';
-  const METRIC = { cpu: 'CPU %', mem: 'Memory %', disk: 'Disk %', swap: 'Swap %', load: 'Load (1 min)', offline: 'Server unreachable' };
+  const METRIC = { cpu: 'CPU %', mem: 'Memory %', disk: 'Disk %', swap: 'Swap %', load: 'Load (1 min)', offline: 'Server unreachable', service: 'Service not running' };
 
   if (!document.getElementById('smAlertsCss')) {
     const st = document.createElement('style');
@@ -116,7 +116,7 @@
         <div class="sa-row">
           <input type="checkbox" data-en="${x.id}" ${x.enabled ? 'checked' : ''} title="Enabled">
           <div class="grow"><div>${esc(x.name)} <span class="sa-pill ${x.severity === 'critical' ? 'sa-crit' : 'sa-warn'}">${esc(x.severity.toUpperCase())}</span></div>
-            <div class="sa-sub">${esc(sname(x.server_id))} · ${esc(METRIC[x.metric] || x.metric)}${x.metric === 'offline' ? '' : ' ≥ ' + x.threshold} · for ${x.duration_min} min · repeat ${x.cooldown_min ? 'every ' + x.cooldown_min + ' min' : 'never'}</div></div>
+            <div class="sa-sub">${esc(sname(x.server_id))} · ${esc(METRIC[x.metric] || x.metric)}${x.metric === 'service' ? ' · ' + esc(x.target) : (x.metric === 'offline' ? '' : ' ≥ ' + x.threshold)} · for ${x.duration_min} min · repeat ${x.cooldown_min ? 'every ' + x.cooldown_min + ' min' : 'never'}</div></div>
           <button class="btn btn-secondary sa-btn" data-edit="${x.id}">Edit</button>
           <button class="btn btn-secondary sa-btn" data-del="${x.id}">Delete</button>
         </div>`).join('') : '<div class="sa-empty">No rules yet. Add the recommended set, or create your own.</div>')
@@ -138,14 +138,20 @@
           <div><label>Name</label><input class="form-control" id="rfName" value="${esc(r.name)}" placeholder="High CPU"></div>
           <div><label>Watch</label><select class="form-control" id="rfMetric">${Object.keys(METRIC).map(k => `<option value="${k}" ${r.metric === k ? 'selected' : ''}>${METRIC[k]}</option>`).join('')}</select></div>
           <div><label>Server</label><select class="form-control" id="rfServer"><option value="">All servers</option>${this.servers.map(s => `<option value="${s.id}" ${r.server_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
-          <div id="rfThrWrap"><label>At or above</label><input class="form-control" id="rfThr" type="number" min="1" step="any" value="${r.threshold}"></div>
+          <div id="rfTgtWrap"><label>Service name</label><input class="form-control" id="rfTgt" value="${esc(r.target || '')}" placeholder="nginx"></div>
+          <div id="rfThrWrap"><label id="rfThrLbl">At or above</label><input class="form-control" id="rfThr" type="number" min="1" step="any" value="${r.threshold}"></div>
           <div><label>For (minutes)</label><input class="form-control" id="rfDur" type="number" min="0" max="1440" value="${r.duration_min}"></div>
           <div><label>Repeat every (min, 0 = never)</label><input class="form-control" id="rfCool" type="number" min="0" value="${r.cooldown_min}"></div>
           <div><label>Severity</label><select class="form-control" id="rfSev"><option value="warning" ${r.severity === 'warning' ? 'selected' : ''}>Warning</option><option value="critical" ${r.severity === 'critical' ? 'selected' : ''}>Critical</option></select></div>
         </div>
         <button class="btn btn-primary sa-btn" id="rfSave">${rule ? 'Save rule' : 'Add rule'}</button>
         <button class="btn btn-secondary sa-btn" id="rfCancel">Cancel</button><div class="sa-err" id="rfErr"></div></div>`;
-      const sync = () => { f.querySelector('#rfThrWrap').style.display = f.querySelector('#rfMetric').value === 'offline' ? 'none' : ''; };
+      const sync = () => {
+        const m = f.querySelector('#rfMetric').value;
+        f.querySelector('#rfThrWrap').style.display = (m === 'offline' || m === 'service') ? 'none' : '';
+        f.querySelector('#rfTgtWrap').style.display = m === 'service' ? '' : 'none';
+        f.querySelector('#rfThrLbl').textContent = 'At or above';
+      };
       f.querySelector('#rfMetric').onchange = sync; sync();
       f.querySelector('#rfCancel').onclick = () => { f.innerHTML = ''; };
       f.querySelector('#rfSave').onclick = async () => {
@@ -153,7 +159,7 @@
           name: f.querySelector('#rfName').value, metric: f.querySelector('#rfMetric').value,
           server_id: f.querySelector('#rfServer').value || null, threshold: f.querySelector('#rfThr').value,
           duration_min: f.querySelector('#rfDur').value, cooldown_min: f.querySelector('#rfCool').value,
-          severity: f.querySelector('#rfSev').value, enabled: rule ? rule.enabled : true
+          severity: f.querySelector('#rfSev').value, target: f.querySelector('#rfTgt').value, enabled: rule ? rule.enabled : true
         };
         const res = rule ? await api(`/api/alerts/rules/${rule.id}`, 'PUT', body) : await api('/api/alerts/rules', 'POST', body);
         if (!res.success) { f.querySelector('#rfErr').textContent = res.error || 'Failed'; return; }

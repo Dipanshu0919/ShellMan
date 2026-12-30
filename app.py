@@ -48,6 +48,7 @@ from models.team_access import Team, TeamMember, AccessGrant, AccessRequest
 from models.project_workspace import ProjectWorkspace
 from models.terminal_log import TerminalLog, TerminalLogEntry
 from models.runbook import Runbook, RunbookGrant, RunbookRun
+from models.sync_setup import SyncSetup
 from models.scratchpad import ScratchNote, ScratchShare
 from models.metric_sample import MetricSample, AppSetting
 
@@ -86,6 +87,11 @@ def create_app(config_class=Config):
     from routes.tunnels import tunnels_bp
     from routes.runbooks import runbooks_bp
     from routes.scratchpad import scratch_bp
+    from routes.packages import packages_bp
+    from routes.sshusers import sshusers_bp
+    from routes.security import security_bp
+    from routes.diskusage import diskusage_bp
+    from routes.logsearch import logsearch_bp
     from routes.files import files_bp
     from routes.services import services_bp
     from routes.processes import processes_bp
@@ -125,6 +131,11 @@ def create_app(config_class=Config):
     app.register_blueprint(tunnels_bp)
     app.register_blueprint(runbooks_bp)
     app.register_blueprint(scratch_bp)
+    app.register_blueprint(packages_bp)
+    app.register_blueprint(sshusers_bp)
+    app.register_blueprint(security_bp)
+    app.register_blueprint(diskusage_bp)
+    app.register_blueprint(logsearch_bp)
     app.register_blueprint(workspace_bp)
     app.register_blueprint(files_bp)
     app.register_blueprint(services_bp)
@@ -203,6 +214,8 @@ def create_app(config_class=Config):
                 db.add_column_if_missing('servers', 'kind', "VARCHAR(20) DEFAULT 'ssh'")
                 db.add_column_if_missing('servers', 'codespace_name', 'VARCHAR(120)')
                 db.add_column_if_missing('servers', 'gh_token_enc', 'TEXT')
+            if db.columns_of('alert_rules'):
+                db.add_column_if_missing('alert_rules', 'target', "VARCHAR(255) DEFAULT ''")
             if db.columns_of('project_workspaces'):
                 db.add_column_if_missing('project_workspaces', 'items', 'TEXT')
             if db.columns_of('users'):

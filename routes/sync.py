@@ -1,11 +1,19 @@
 import os
 import re
 import shlex
+import signal
+import time
+import uuid
+import threading
 import tempfile
 import subprocess
 from flask import Blueprint, request, jsonify
 from models.server import Server
-from routes.auth_helpers import login_required
+import json
+from datetime import datetime, timezone
+from models import db
+from models.sync_setup import SyncSetup
+from routes.auth_helpers import login_required, get_current_user
 from services.ssh_manager import ssh_manager
 
 sync_bp = Blueprint('sync', __name__)
@@ -38,7 +46,18 @@ def _read_bounded(f) -> str:
     return head.decode('utf-8', errors='replace') + '\n[... %d MB of file list omitted ...]\n' % ((size - _MAX_HEAD - _MAX_TAIL) // 1048576) + tail.decode('utf-8', errors='replace')
 
 
-def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, is_dry_run: bool, opts: dict, excludes: list):
+def _kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except Exception:
+        try: proc.kill()
+        except Exception: pass
+
+
+def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, is_dry_run: bool, opts: dict, excludes: list,
+                            on_output=None, on_proc=None, cancel_check=None):
+    """on_output(chunk: bytes) streams live output (used by background jobs); without it the call blocks and returns everything."""
+    live = on_output is not None
     delete_flag = '--delete' if opts.get('delete') else ''
     archive_flag = '-a' if opts.get('archive', True) else '-r'
     compress_flag = '-z' if opts.get('compress', True) else ''
@@ -51,7 +70,7 @@ def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, i
 
     if not is_local_remote:
         # Server-to-Server Sync: Executed remotely via persistent SSH tunnel on remote host
-        parts = ['rsync', archive_flag, '-v', compress_flag, dry_flag, '--stats', delete_flag]
+        parts = ['rsync', archive_flag, '-v', compress_flag, dry_flag, '--stats', '--info=progress2' if live else '', delete_flag]
         if use_gitignore:
             parts.append(shlex.quote('--filter=:- .gitignore'))
         for ex in exclude_items:
@@ -59,6 +78,13 @@ def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, i
                 parts.append(f"--exclude={shlex.quote(ex.strip())}")
         parts.extend([shlex.quote(src), shlex.quote(dst)])
         rsync_cmd = " ".join([p for p in parts if p])
+        if live:
+            code, stdout, stderr = ssh_manager.execute(
+                server, rsync_cmd, timeout=6 * 3600, cancel_check=cancel_check,
+                on_output=lambda chunk, is_err: on_output(chunk))
+            if code in (-1, -2) and stderr:
+                on_output(('\n' + stderr + '\n').encode())
+            return code, '', '', rsync_cmd
         code, stdout, stderr = ssh_manager.execute(server, rsync_cmd, timeout=120 if not is_dry_run else 30)
         return code, stdout or '', stderr or '', rsync_cmd
 
@@ -99,6 +125,7 @@ def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, i
         if compress_flag: cmd_tokens.append(compress_flag)
         if dry_flag: cmd_tokens.append(dry_flag)
         cmd_tokens.append('--stats')
+        if live: cmd_tokens.append('--info=progress2')
         if delete_flag: cmd_tokens.append(delete_flag)
         if use_gitignore:
             cmd_tokens.append('--filter=:- .gitignore')
@@ -107,20 +134,44 @@ def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, i
                 cmd_tokens.append(f"--exclude={ex.strip()}")
         cmd_tokens.extend(['-e', ssh_opts, src, dst])
 
-        # Output goes to temp files (not pipes) so a transfer of millions of files cannot fill RAM;
-        # only the first part plus the final --stats block are read back.
-        with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
-            proc = subprocess.Popen(
-                cmd_tokens,
-                stdout=out_f,
-                stderr=err_f,
-                env=env,
-                start_new_session=True
-            )
-            proc.wait(timeout=120 if not is_dry_run else 30)
+        if live:
+            # Live job: read the merged output as it arrives and hand it to on_output.
+            proc = subprocess.Popen(cmd_tokens, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    env=env, start_new_session=True, bufsize=0)
+            if on_proc:
+                on_proc(proc)
+            fd = proc.stdout.fileno()
+            killer = threading.Timer(6 * 3600, lambda: _kill_group(proc))
+            killer.daemon = True
+            killer.start()
+            try:
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    on_output(chunk)
+                proc.wait()
+            finally:
+                killer.cancel()
+                try: proc.stdout.close()
+                except Exception: pass
             code = proc.returncode
-            stdout = _read_bounded(out_f)
-            stderr = _read_bounded(err_f)
+            stdout = stderr = ''
+        else:
+            # Output goes to temp files (not pipes) so a transfer of millions of files cannot fill RAM;
+            # only the first part plus the final --stats block are read back.
+            with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+                proc = subprocess.Popen(
+                    cmd_tokens,
+                    stdout=out_f,
+                    stderr=err_f,
+                    env=env,
+                    start_new_session=True
+                )
+                proc.wait(timeout=120 if not is_dry_run else 30)
+                code = proc.returncode
+                stdout = _read_bounded(out_f)
+                stderr = _read_bounded(err_f)
 
         disp_parts = ['rsync', archive_flag, '-v', compress_flag, dry_flag, '--stats', delete_flag]
         if use_gitignore:
@@ -145,6 +196,135 @@ def execute_rsync_operation(server, src: str, dst: str, is_local_remote: bool, i
                     os.remove(fpath)
             except Exception:
                 pass
+
+# ---------------------------------------------------------------------------
+# Live sync jobs: the transfer runs in a background thread, the browser polls for new output.
+# ---------------------------------------------------------------------------
+_JOBS = {}
+_JOBS_LOCK = threading.Lock()
+_LOG_CAP = 2 * 1024 * 1024
+_JOB_KEEP_SECONDS = 3600
+
+
+class _SyncJob:
+    def __init__(self, user_id, server_id):
+        self.id = uuid.uuid4().hex
+        self.user_id = user_id
+        self.server_id = server_id
+        self.lock = threading.Lock()
+        self.log = bytearray()
+        self.dropped = 0          # bytes already trimmed off the front of the log
+        self.pending = b''        # incomplete line
+        self.last_sep = b''
+        self.progress = ''        # latest rsync "--info=progress2" line
+        self.done = False
+        self.code = None
+        self.command = ''
+        self.error = None
+        self.cancelled = threading.Event()
+        self.proc = None
+        self.started = time.time()
+        self.finished = None
+
+    def feed(self, chunk: bytes):
+        with self.lock:
+            self.pending += chunk
+            while True:
+                idx = -1
+                for i, b in enumerate(self.pending):
+                    if b in (10, 13):
+                        idx = i
+                        break
+                if idx < 0:
+                    break
+                seg = self.pending[:idx]
+                sep = self.pending[idx:idx + 1]
+                self.pending = self.pending[idx + 1:]
+                text = seg.decode('utf-8', errors='replace')
+                if sep == b'\r':
+                    if text.strip():
+                        self.progress = text.strip()
+                else:
+                    if not text and self.last_sep == b'\r':
+                        self.last_sep = sep
+                        continue
+                    if text.strip() and 'to-chk=' in text and '%' in text:
+                        self.progress = text.strip()   # final progress line: show in the bar, not the log
+                    else:
+                        self.log += (text + '\n').encode('utf-8')
+                self.last_sep = sep
+            if len(self.pending) > 65536:     # a "line" this long is not text; flush it
+                self.log += self.pending + b'\n'
+                self.pending = b''
+            if len(self.log) > _LOG_CAP:
+                cut = len(self.log) - _LOG_CAP // 2
+                del self.log[:cut]
+                self.dropped += cut
+
+    def finish(self, code, command, error=None):
+        with self.lock:
+            if self.pending:
+                self.log += self.pending + b'\n'
+                self.pending = b''
+            self.code = code
+            self.command = command
+            self.error = error
+            self.done = True
+            self.finished = time.time()
+
+    def cancel(self):
+        self.cancelled.set()
+        if self.proc is not None:
+            _kill_group(self.proc)
+
+    def snapshot(self, offset):
+        with self.lock:
+            start = max(offset, self.dropped)
+            data = bytes(self.log[start - self.dropped:]).decode('utf-8', errors='replace')
+            return {
+                'success': True,
+                'output': data,
+                'offset': self.dropped + len(self.log),
+                'progress': self.progress,
+                'done': self.done,
+                'exit_code': self.code,
+                'command': self.command,
+                'error': self.error,
+                'cancelled': self.cancelled.is_set(),
+                'elapsed': int((self.finished or time.time()) - self.started),
+            }
+
+
+def _get_job(job_id):
+    me = get_current_user()
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+    if job and me and job.user_id == me.id:
+        return job
+    return None
+
+
+def _prune_jobs():
+    now = time.time()
+    for jid in [k for k, j in _JOBS.items() if j.done and j.finished and now - j.finished > _JOB_KEEP_SECONDS]:
+        _JOBS.pop(jid, None)
+
+
+def _run_job(job, server, src, dst, is_local_remote, opts, excludes):
+    try:
+        code, _o, _e, cmd = execute_rsync_operation(
+            server=server, src=src, dst=dst, is_local_remote=is_local_remote, is_dry_run=False,
+            opts=opts, excludes=excludes,
+            on_output=job.feed,
+            on_proc=lambda p: setattr(job, 'proc', p),
+            cancel_check=job.cancelled.is_set,
+        )
+        if job.cancelled.is_set():
+            code = -2
+        job.finish(code, cmd, 'Cancelled' if code == -2 else (None if code == 0 else 'rsync exited with code %s' % code))
+    except Exception as e:
+        job.finish(-1, 'rsync', str(e))
+
 
 def parse_rsync_stats(stdout: str):
     files_to_sync = []
@@ -173,6 +353,83 @@ def parse_rsync_stats(stdout: str):
                 stats_data[k.strip().lower().replace(' ', '_')] = v.strip()
 
     return files_to_sync, stats_data
+
+_SETUP_FIELDS = {'mode': str, 'direction': str, 'local_path': str, 'remote_path': str, 'src_path': str, 'dst_path': str,
+                 'archive': bool, 'compress': bool, 'gitignore': bool, 'delete': bool, 'excludes': str}
+
+
+def _clean_setup(raw):
+    """Keep only the known form fields, with the right types and sane sizes."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for key, typ in _SETUP_FIELDS.items():
+        if key not in raw:
+            continue
+        v = raw[key]
+        if typ is bool:
+            out[key] = bool(v)
+        elif isinstance(v, str):
+            out[key] = v[:4000]
+    return out
+
+
+def _setup_rows(server_id):
+    me = get_current_user()
+    return SyncSetup.query.filter_by(user_id=me.id, server_id=server_id), me
+
+
+@sync_bp.route('/api/servers/<int:server_id>/sync/setups', methods=['GET'])
+@login_required
+def sync_setups_get(server_id):
+    Server.query.get_or_404(server_id)
+    q, _ = _setup_rows(server_id)
+    last, named = None, {}
+    for row in q.all():
+        try:
+            val = json.loads(row.data)
+        except ValueError:
+            continue
+        if row.name == '':
+            last = val
+        else:
+            named[row.name] = val
+    return jsonify({'success': True, 'last': last, 'named': named})
+
+
+@sync_bp.route('/api/servers/<int:server_id>/sync/setups', methods=['PUT'])
+@login_required
+def sync_setups_put(server_id):
+    """Save the last-used setup (no name) or a named one."""
+    Server.query.get_or_404(server_id)
+    body = request.json or {}
+    name = (body.get('name') or '').strip()[:80]
+    state = _clean_setup(body.get('state'))
+    if state is None:
+        return jsonify({'success': False, 'error': 'Setup data is missing.'}), 400
+    q, me = _setup_rows(server_id)
+    row = q.filter_by(name=name).first()
+    if not row:
+        row = SyncSetup(user_id=me.id, server_id=server_id, name=name, data='{}')
+        db.session.add(row)
+    row.data = json.dumps(state)
+    row.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return jsonify({'success': True})
+
+
+@sync_bp.route('/api/servers/<int:server_id>/sync/setups', methods=['DELETE'])
+@login_required
+def sync_setups_delete(server_id):
+    Server.query.get_or_404(server_id)
+    name = (request.args.get('name') or '').strip()
+    if not name:
+        return jsonify({'success': False, 'error': 'Name is required.'}), 400
+    q, _ = _setup_rows(server_id)
+    q.filter_by(name=name).delete()
+    db.session.commit()
+    return jsonify({'success': True})
+
 
 @sync_bp.route('/api/servers/<int:server_id>/sync/preview', methods=['POST'])
 @login_required
@@ -256,25 +513,41 @@ def rsync_execute(server_id):
             return jsonify({'success': False, 'error': 'Both source and destination server paths are required.'}), 400
         is_local_remote = False
 
-    code, stdout, stderr, cmd = execute_rsync_operation(
-        server=server,
-        src=src,
-        dst=dst,
-        is_local_remote=is_local_remote,
-        is_dry_run=False,
-        opts=data.get('options', {}),
-        excludes=data.get('excludes', [])
-    )
+    me = get_current_user()
+    job = _SyncJob(me.id if me else None, server_id)
+    with _JOBS_LOCK:
+        _prune_jobs()
+        _JOBS[job.id] = job
+    threading.Thread(
+        target=_run_job,
+        args=(job, server, src, dst, is_local_remote, data.get('options', {}), data.get('excludes', [])),
+        daemon=True,
+    ).start()
+    return jsonify({'success': True, 'job_id': job.id})
 
-    output = (stdout + "\n" + stderr).strip()
 
-    return jsonify({
-        'success': code == 0,
-        'command': cmd,
-        'raw_output': output,
-        'exit_code': code,
-        'error': stderr if code != 0 else None
-    })
+@sync_bp.route('/api/sync/jobs/<job_id>', methods=['GET'])
+@login_required
+def rsync_job_status(job_id):
+    job = _get_job(job_id)
+    if not job:
+        return jsonify({'success': False, 'error': 'Sync job not found (it may have expired).'}), 404
+    try:
+        offset = max(0, int(request.args.get('offset', 0)))
+    except ValueError:
+        offset = 0
+    return jsonify(job.snapshot(offset))
+
+
+@sync_bp.route('/api/sync/jobs/<job_id>/cancel', methods=['POST'])
+@login_required
+def rsync_job_cancel(job_id):
+    job = _get_job(job_id)
+    if not job:
+        return jsonify({'success': False, 'error': 'Sync job not found.'}), 404
+    job.cancel()
+    return jsonify({'success': True})
+
 
 @sync_bp.route('/api/sync/local-dirs', methods=['GET'])
 @login_required

@@ -212,6 +212,12 @@ Docker, Firewall, Mail, Cron, web server, database inspection, service, process 
 | <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Open Private App](docs/features.md#45-open-private-app)** | Open a localhost-only app on a server through an SSH tunnel. No public port. Close button in the dock. |
 | <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Runbooks](docs/features.md#46-runbooks)** | Administrator-defined buttons like "Restart staging app" that chosen members or teams can run without Terminal access. |
 | <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Terminal Scratchpad](docs/features.md#47-terminal-scratchpad)** | Save commands with notes and share them. Teammates get them pasted, never run, in their own terminal. |
+| <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Package Updates](docs/features.md#48-package-updates)** | Pending apt/dnf updates with security flags, and one-click update with a live log. |
+| <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Users & SSH Keys](docs/features.md#49-users--ssh-keys)** | See accounts and authorized_keys, add or remove keys, disable users (admin only). |
+| <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Security](docs/features.md#50-security)** | Failed and successful SSH logins, top addresses and users tried, sshd settings. |
+| <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Disk Usage](docs/features.md#51-disk-usage)** | Folder-size treemap to find what fills the disk. |
+| <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Log Search](docs/features.md#52-log-search)** | Regex search and live tail across several logs at once. |
+| <img src="docs/assets/icons/shield.svg" width="22" height="22" alt=""> | **[Phone Layout](docs/features.md#53-phone-layout)** | Full-screen windows and a bottom dock on small screens. |
 | <img src="docs/assets/icons/archive.svg" width="22" height="22" alt=""> | **[Encrypted backup](docs/features.md#encrypted-backup)** | One passphrase-encrypted file with servers, actions, rules and preferences. |
 
 ### <img src="docs/assets/icons/sun.svg" width="22" height="22" alt=""> Look and feel

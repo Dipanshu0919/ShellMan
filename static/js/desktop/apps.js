@@ -303,6 +303,11 @@ class DesktopAppsController {
       case 'privateapp': return this.launchPrivateApp(params);
       case 'runbooks': return this.launchRunbooks(params);
       case 'scratchpad': return this.launchScratchpad(params);
+      case 'packages': return this.launchPackages(params);
+      case 'sshusers': return this.launchSshUsers(params);
+      case 'security': return this.launchSecurity(params);
+      case 'diskusage': return this.launchDiskUsage(params);
+      case 'logsearch': return this.launchLogSearch(params);
       case 'projects':
       case 'workspaces': return this.launchProjects(params);
       case 'services':
